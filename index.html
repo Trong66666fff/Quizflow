@@ -1,0 +1,2467 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuizFlow — Học thông minh với Flashcard</title>
+  <meta name="description" content="Ứng dụng học flashcard tương tác kiểu Quizlet chạy offline." />
+  <meta name="theme-color" content="#4255FF" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="QuizFlow" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eef1ff',
+              100: '#dde3ff',
+              200: '#c2ccff',
+              500: '#4255ff',
+              600: '#3144e6',
+              700: '#2735c4',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    html, body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    /* 3D Flashcard Flip */
+    .perspective {
+      perspective: 1400px;
+    }
+    .card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .card-inner.is-flipped {
+      transform: rotateY(180deg);
+    }
+    .card-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .card-back {
+      transform: rotateY(180deg);
+    }
+
+    /* Match Game Animations */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-6px); }
+      40%, 80% { transform: translateX(6px); }
+    }
+    .animate-shake {
+      animation: shake 0.35s ease-in-out;
+    }
+    @keyframes popOut {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.06); opacity: 0.9; }
+      100% { transform: scale(0.85); opacity: 0; }
+    }
+    .animate-pop-out {
+      animation: popOut 0.32s ease forwards;
+      pointer-events: none;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.65); }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-[#F6F7FB] dark:bg-[#0A092D] text-slate-800 dark:text-slate-100 min-h-screen transition-colors duration-200 selection:bg-brand-200 dark:selection:bg-brand-700">
+
+  <!-- TOP NAVIGATION -->
+  <header class="sticky top-0 z-30 bg-white/90 dark:bg-[#121138]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Brand -->
+      <button id="nav-home-btn" class="flex items-center gap-2.5 group focus:outline-none shrink-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-500 to-indigo-600 flex items-center justify-center shadow-md shadow-brand-500/20 group-hover:scale-105 transition-transform">
+          <i data-lucide="layers" class="w-5 h-5 text-white"></i>
+        </div>
+        <span class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+          Quiz<span class="text-brand-500">Flow</span>
+        </span>
+      </button>
+
+      <!-- Search (Desktop) -->
+      <div class="hidden md:flex flex-1 max-w-md mx-4 relative" id="header-search-wrap">
+        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <input
+          id="global-search-input"
+          type="text"
+          placeholder="Tìm kiếm bộ thẻ, chủ đề..."
+          class="w-full pl-10 pr-4 py-2 rounded-full bg-slate-100 dark:bg-slate-800/80 border border-transparent focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 text-sm outline-none transition-all"
+        />
+      </div>
+
+      <!-- Actions -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-install-pwa" title="Cài đặt ứng dụng"
+          class="hidden items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 text-xs font-bold transition-colors">
+          <i data-lucide="smartphone" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Cài app</span>
+        </button>
+        <button id="btn-theme-toggle" title="Chuyển chế độ sáng/tối"
+          class="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i data-lucide="moon" class="w-5 h-5 dark:hidden"></i>
+          <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
+        </button>
+        <button id="btn-create-set-nav"
+          class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-brand-500 hover:bg-brand-600 active:scale-95 text-white text-sm font-semibold shadow-sm shadow-brand-500/25 transition-all">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Tạo bộ thẻ</span>
+          <span class="sm:hidden">Tạo</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT AREA -->
+  <main id="app-root" class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-20"></main>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- CONFIRM MODAL -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#1A1942] rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in">
+      <div class="w-11 h-11 rounded-full bg-rose-100 dark:bg-rose-900/40 flex items-center justify-center text-rose-600 dark:text-rose-400 mb-4">
+        <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+      </div>
+      <h3 id="confirm-modal-title" class="text-lg font-bold text-slate-900 dark:text-white mb-1.5">Xác nhận</h3>
+      <p id="confirm-modal-msg" class="text-sm text-slate-600 dark:text-slate-300 mb-6"></p>
+      <div class="flex items-center justify-end gap-2.5">
+        <button id="confirm-modal-cancel" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          Hủy
+        </button>
+        <button id="confirm-modal-ok" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors">
+          Xác nhận
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BULK IMPORT MODAL -->
+  <div id="import-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#1A1942] rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <i data-lucide="upload" class="w-5 h-5 text-brand-500"></i>
+          Nhập nhanh nhiều thẻ
+        </h3>
+        <button id="import-modal-close" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-sm text-slate-600 dark:text-slate-300 mb-3">
+        Dán danh sách mỗi thẻ trên một dòng (hỗ trợ dán trực tiếp từ Excel, Quizlet hoặc dùng dấu ngăn cách).
+      </p>
+      <div class="flex flex-wrap items-center gap-2 mb-3 text-xs">
+        <span class="font-medium text-slate-500 dark:text-slate-400">Ngăn cách:</span>
+        <button data-sep="auto" class="import-sep-btn px-2.5 py-1 rounded-lg bg-brand-500 text-white font-medium">Tự động</button>
+        <button data-sep="tab" class="import-sep-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">Tab</button>
+        <button data-sep="dash" class="import-sep-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">Dấu -</button>
+        <button data-sep="comma" class="import-sep-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">Dấu phẩy (,)</button>
+      </div>
+      <textarea
+        id="import-textarea"
+        rows="7"
+        placeholder="Deadline - Hạn chót&#10;Agenda - Chương trình cuộc họp&#10;Follow up - Theo dõi, bám sát"
+        class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 text-sm outline-none resize-none font-mono"
+      ></textarea>
+      <div id="import-preview-count" class="text-xs text-slate-500 dark:text-slate-400 mt-2 mb-4">
+        Chưa phát hiện thẻ nào.
+      </div>
+      <div class="flex items-center justify-end gap-2.5">
+        <button id="import-modal-cancel" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+          Hủy
+        </button>
+        <button id="import-modal-apply" class="px-4 py-2 rounded-xl text-sm font-semibold bg-brand-500 hover:bg-brand-600 text-white">
+          Thêm vào bộ thẻ
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXPORT MODAL -->
+  <div id="export-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#1A1942] rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <i data-lucide="download" class="w-5 h-5 text-brand-500"></i>
+          Xuất dữ liệu bộ thẻ
+        </h3>
+        <button id="export-modal-close" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <textarea
+        id="export-textarea"
+        readonly
+        rows="8"
+        class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none resize-none font-mono mb-4"
+      ></textarea>
+      <div class="flex items-center justify-end gap-2.5">
+        <button id="export-copy-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-brand-500 hover:bg-brand-600 text-white">
+          <i data-lucide="copy" class="w-4 h-4"></i>
+          Sao chép văn bản
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RESTORE JSON MODAL -->
+  <div id="restore-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#1A1942] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 animate-fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <i data-lucide="upload-cloud" class="w-5 h-5 text-brand-500"></i>
+          Khôi phục dữ liệu (.json)
+        </h3>
+        <button id="restore-modal-close" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p id="restore-modal-summary" class="text-sm text-slate-600 dark:text-slate-300 mb-5"></p>
+      <div class="space-y-2.5">
+        <button id="restore-merge-btn" class="w-full py-2.5 px-4 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm flex items-center justify-center gap-2">
+          <i data-lucide="layers" class="w-4 h-4"></i> Gộp thêm vào thư viện hiện tại
+        </button>
+        <button id="restore-replace-btn" class="w-full py-2.5 px-4 rounded-xl bg-rose-50 dark:bg-rose-900/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-semibold text-sm flex items-center justify-center gap-2">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i> Thay thế toàn bộ dữ liệu hiện tại
+        </button>
+        <button id="restore-modal-cancel" class="w-full py-2 px-4 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-sm">
+          Hủy
+        </button>
+      </div>
+    </div>
+  </div>
+  <input id="restore-file-input" type="file" accept=".json,application/json" class="hidden" />
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'quizflow_data_v1';
+      const THEME_KEY = 'quizflow_theme_v1';
+
+      // ---------- DEFAULT SAMPLE DECKS ----------
+      function getDefaultSets() {
+        return [
+          {
+            id: 'set-english-office',
+            title: 'Từ vựng Tiếng Anh Công sở',
+            description: 'Các cụm từ giao tiếp thiết yếu trong cuộc họp, email và quản lý dự án hằng ngày.',
+            category: 'Tiếng Anh',
+            lang: 'en-US',
+            bestMatchTime: null,
+            createdAt: Date.now() - 86400000 * 3,
+            cards: [
+              { id: 'e1', term: 'Deadline', def: 'Hạn chót hoàn thành công việc', example: 'The project deadline is this Friday.', status: 'new', starred: false },
+              { id: 'e2', term: 'Agenda', def: 'Chương trình, nội dung cuộc họp', example: 'Let me share the meeting agenda with you.', status: 'new', starred: true },
+              { id: 'e3', term: 'Stakeholder', def: 'Bên liên quan trong dự án', example: 'We need approval from all key stakeholders.', status: 'new', starred: false },
+              { id: 'e4', term: 'Follow up', def: 'Theo dõi, bám sát tiến độ sau khi trao đổi', example: 'I will follow up with the client tomorrow.', status: 'new', starred: true },
+              { id: 'e5', term: 'Action item', def: 'Đầu việc cụ thể cần thực hiện', example: 'Who is responsible for each action item?', status: 'new', starred: false },
+              { id: 'e6', term: 'Bottleneck', def: 'Điểm nghẽn làm chậm tiến độ', example: 'Design approval has become our main bottleneck.', status: 'new', starred: false },
+              { id: 'e7', term: 'Deliverable', def: 'Sản phẩm, đầu ra phải bàn giao', example: 'The final deliverable includes a PDF report.', status: 'new', starred: false },
+              { id: 'e8', term: 'Brainstorm', def: 'Động não, cùng nhau đề xuất ý tưởng', example: 'Let’s brainstorm ideas for the Q3 campaign.', status: 'new', starred: false },
+              { id: 'e9', term: 'Milestone', def: 'Cột mốc quan trọng của dự án', example: 'Launching the beta version is a major milestone.', status: 'new', starred: false },
+              { id: 'e10', term: 'Feedback', def: 'Ý kiến phản hồi, góp ý', example: 'Thank you for your constructive feedback.', status: 'new', starred: false },
+              { id: 'e11', term: 'Postpone', def: 'Hoãn lại sang thời điểm khác', example: 'We had to postpone the meeting until Monday.', status: 'new', starred: false },
+              { id: 'e12', term: 'Takeaway', def: 'Điểm chính rút ra sau buổi họp', example: 'The main takeaway is to simplify onboarding.', status: 'new', starred: false },
+            ]
+          },
+          {
+            id: 'set-python-basics',
+            title: 'Khái niệm Lập trình Python',
+            description: 'Tổng hợp nhanh các kiểu dữ liệu, cấu trúc và thuật ngữ cơ bản trong Python.',
+            category: 'Lập trình',
+            lang: 'en-US',
+            bestMatchTime: null,
+            createdAt: Date.now() - 86400000 * 2,
+            cards: [
+              { id: 'p1', term: 'List', def: 'Danh sách có thứ tự và có thể thay đổi (mutable)', example: 'nums = [1, 2, 3, 4]', status: 'new', starred: false },
+              { id: 'p2', term: 'Tuple', def: 'Bộ giá trị có thứ tự nhưng không thể thay đổi (immutable)', example: 'point = (10, 20)', status: 'new', starred: false },
+              { id: 'p3', term: 'Dictionary', def: 'Cấu trúc dữ liệu lưu theo cặp khóa - giá trị (key-value)', example: 'user = {"name": "An", "age": 22}', status: 'new', starred: true },
+              { id: 'p4', term: 'Set', def: 'Tập hợp không có thứ tự và không chứa phần tử trùng lặp', example: 'unique_ids = {1, 2, 3}', status: 'new', starred: false },
+              { id: 'p5', term: 'List Comprehension', def: 'Cú pháp viết ngắn gọn để tạo list mới từ iterable', example: '[x**2 for x in range(5)]', status: 'new', starred: true },
+              { id: 'p6', term: 'Lambda', def: 'Hàm ẩn danh một dòng không cần dùng từ khóa def', example: 'add = lambda a, b: a + b', status: 'new', starred: false },
+              { id: 'p7', term: 'Decorator', def: 'Hàm bao bọc để mở rộng hành vi của hàm khác mà không sửa mã gốc', example: '@timer_decorator', status: 'new', starred: false },
+              { id: 'p8', term: 'Exception', def: 'Ngoại lệ (lỗi xảy ra khi chương trình đang chạy)', example: 'try: ... except ValueError: ...', status: 'new', starred: false },
+              { id: 'p9', term: 'Generator', def: 'Hàm trả về từng giá trị một bằng từ khóa yield để tiết kiệm bộ nhớ', example: 'def count(): yield 1', status: 'new', starred: false },
+              { id: 'p10', term: 'Virtual Environment', def: 'Môi trường ảo cô lập thư viện cho từng dự án Python', example: 'python -m venv .venv', status: 'new', starred: false },
+            ]
+          },
+          {
+            id: 'set-marketing-terms',
+            title: 'Thuật ngữ Marketing & Kinh doanh',
+            description: 'Các chỉ số đo lường hiệu quả tăng trưởng và thuật ngữ tiếp thị số phổ biến.',
+            category: 'Kinh doanh',
+            lang: 'en-US',
+            bestMatchTime: null,
+            createdAt: Date.now() - 86400000,
+            cards: [
+              { id: 'm1', term: 'ROI', def: 'Tỷ suất hoàn vốn đầu tư (Return on Investment)', example: '(Lợi nhuận - Chi phí) / Chi phí', status: 'new', starred: false },
+              { id: 'm2', term: 'CAC', def: 'Chi phí để có được một khách hàng mới', example: 'Customer Acquisition Cost', status: 'new', starred: false },
+              { id: 'm3', term: 'LTV', def: 'Giá trị vòng đời của một khách hàng', example: 'Lifetime Value cần lớn hơn CAC', status: 'new', starred: true },
+              { id: 'm4', term: 'CTR', def: 'Tỷ lệ nhấp chuột trên tổng số lượt hiển thị', example: 'Click-Through Rate', status: 'new', starred: false },
+              { id: 'm5', term: 'Conversion Rate', def: 'Tỷ lệ chuyển đổi người xem thành hành động mục tiêu', example: 'Số đơn hàng / Tổng lượt truy cập', status: 'new', starred: false },
+              { id: 'm6', term: 'Churn Rate', def: 'Tỷ lệ khách hàng ngừng sử dụng dịch vụ', example: 'Chỉ số quan trọng với mô hình SaaS', status: 'new', starred: false },
+              { id: 'm7', term: 'Funnel', def: 'Phễu chuyển đổi khách hàng từ nhận biết đến mua hàng', example: 'TOFU -> MOFU -> BOFU', status: 'new', starred: false },
+              { id: 'm8', term: 'A/B Testing', def: 'Thử nghiệm so sánh hai phiên bản để chọn phương án tốt hơn', example: 'So sánh 2 tiêu đề email', status: 'new', starred: false },
+            ]
+          }
+        ];
+      }
+
+      // ---------- STATE ----------
+      const state = {
+        sets: [],
+        view: 'home', // 'home' | 'set' | 'edit'
+        mode: 'flashcards', // 'flashcards' | 'learn' | 'match' | 'test'
+        activeSetId: null,
+        searchQuery: '',
+        categoryFilter: 'Tất cả',
+
+        // Flashcards state
+        fcDeckIds: [],
+        fcIndex: 0,
+        fcFlipped: false,
+        fcShuffle: false,
+        fcSwap: false,
+        fcStarredOnly: false,
+
+        // Learn state
+        learnQueue: [],
+        learnCurrentId: null,
+        learnStyle: 'mcq', // 'mcq' | 'written'
+        learnAnswered: false,
+        learnSelectedOption: null,
+        learnWrittenInput: '',
+        learnCorrectCount: 0,
+        learnWrongIds: [],
+        learnOptions: [],
+        learnCompleted: false,
+        learnTotalInitial: 0,
+
+        // Match game state
+        matchTiles: [],
+        matchSelectedTileId: null,
+        matchMatchedPairs: 0,
+        matchTotalPairs: 0,
+        matchStartTime: null,
+        matchElapsed: 0,
+        matchTimerId: null,
+        matchFinished: false,
+        matchLocked: false,
+
+        // Test state
+        testQuestions: [],
+        testSubmitted: false,
+        testConfigCount: 10,
+        testConfigTypes: { mcq: true, written: true, tf: true },
+
+        // Editor state
+        editorSet: null, // null = new, or clone of existing set
+        editorIsNew: true,
+        importSep: 'auto',
+
+        // Misc
+        soundEnabled: true,
+      };
+
+      // ---------- STORAGE HELPERS ----------
+      function loadData() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              state.sets = parsed;
+              return;
+            }
+          }
+        } catch (e) {}
+        state.sets = getDefaultSets();
+        saveData();
+      }
+
+      function saveData() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.sets));
+        } catch (e) {}
+      }
+
+      function loadTheme() {
+        try {
+          const t = localStorage.getItem(THEME_KEY);
+          if (t === 'dark') document.documentElement.classList.add('dark');
+        } catch (e) {}
+      }
+
+      function toggleTheme() {
+        const isDark = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch (e) {}
+      }
+
+      // ---------- UTILS ----------
+      function uid(prefix = 'id') {
+        return prefix + '-' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function shuffle(arr) {
+        const a = [...arr];
+        for (let i = a.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+      }
+
+      function normalizeAnswer(str) {
+        return String(str ?? '')
+          .trim()
+          .toLowerCase()
+          .replace(/[.,!?;:()"']/g, '')
+          .replace(/\s+/g, ' ');
+      }
+
+      function getActiveSet() {
+        return state.sets.find(s => s.id === state.activeSetId) || null;
+      }
+
+      function getSetProgress(set) {
+        const total = set.cards.length;
+        if (!total) return { total: 0, known: 0, learning: 0, pct: 0, starred: 0 };
+        const known = set.cards.filter(c => c.status === 'known').length;
+        const learning = set.cards.filter(c => c.status === 'learning').length;
+        const starred = set.cards.filter(c => c.starred).length;
+        return { total, known, learning, pct: Math.round((known / total) * 100), starred };
+      }
+
+      function showToast(msg, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        const colors = {
+          info: 'bg-slate-900 dark:bg-white text-white dark:text-slate-900',
+          success: 'bg-emerald-600 text-white',
+          warning: 'bg-amber-500 text-white',
+          error: 'bg-rose-600 text-white'
+        };
+        el.className = `px-4 py-2.5 rounded-full text-sm font-medium shadow-lg flex items-center gap-2 animate-fade-in pointer-events-auto ${colors[type] || colors.info}`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          el.style.transition = 'all 0.25s ease';
+          setTimeout(() => el.remove(), 260);
+        }, 2300);
+      }
+
+      // Simple Web Audio feedback
+      let audioCtx = null;
+      function playSound(kind) {
+        if (!state.soundEnabled) return;
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            audioCtx = new AC();
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          const now = audioCtx.currentTime;
+          if (kind === 'correct') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(523.25, now);
+            osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.08);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.start(now);
+            osc.stop(now + 0.23);
+          } else if (kind === 'wrong') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(220, now);
+            osc.frequency.linearRampToValueAtTime(170, now + 0.14);
+            gain.gain.setValueAtTime(0.09, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+            osc.start(now);
+            osc.stop(now + 0.22);
+          } else if (kind === 'win') {
+            [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+              const o = audioCtx.createOscillator();
+              const g = audioCtx.createGain();
+              o.connect(g);
+              g.connect(audioCtx.destination);
+              o.type = 'sine';
+              o.frequency.setValueAtTime(freq, now + i * 0.08);
+              g.gain.setValueAtTime(0.07, now + i * 0.08);
+              g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.25);
+              o.start(now + i * 0.08);
+              o.stop(now + i * 0.08 + 0.26);
+            });
+          }
+        } catch (e) {}
+      }
+
+      function celebrate() {
+        try {
+          if (typeof confetti === 'function') {
+            confetti({ particleCount: 90, spread: 70, origin: { y: 0.65 } });
+          }
+        } catch (e) {}
+        playSound('win');
+      }
+
+      function speakText(text, lang = 'en-US') {
+        if (!('speechSynthesis' in window)) {
+          showToast('Trình duyệt không hỗ trợ đọc văn bản.', 'warning');
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          // Heuristic: if Vietnamese diacritics detected, use vi-VN
+          const hasVi = /[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]/i.test(text);
+          utter.lang = hasVi ? 'vi-VN' : lang;
+          utter.rate = 0.95;
+          window.speechSynthesis.speak(utter);
+        } catch (e) {
+          showToast('Không thể phát âm lúc này.', 'warning');
+        }
+      }
+
+      // ---------- CONFIRM MODAL ----------
+      let confirmCallback = null;
+      function openConfirm(title, message, onOk) {
+        const modal = document.getElementById('confirm-modal');
+        document.getElementById('confirm-modal-title').textContent = title;
+        document.getElementById('confirm-modal-msg').textContent = message;
+        confirmCallback = onOk;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        if (window.lucide) lucide.createIcons();
+      }
+      function closeConfirm() {
+        const modal = document.getElementById('confirm-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        confirmCallback = null;
+      }
+
+      // ---------- STOP TIMERS ----------
+      function stopMatchTimer() {
+        if (state.matchTimerId) {
+          clearInterval(state.matchTimerId);
+          state.matchTimerId = null;
+        }
+      }
+
+      // ---------- MODE INITIALIZERS ----------
+      function initFlashcards(resetIndex = true) {
+        const set = getActiveSet();
+        if (!set) return;
+        let cards = state.fcStarredOnly ? set.cards.filter(c => c.starred) : set.cards;
+        let ids = cards.map(c => c.id);
+        if (state.fcShuffle) ids = shuffle(ids);
+        state.fcDeckIds = ids;
+        if (resetIndex) {
+          state.fcIndex = 0;
+          state.fcFlipped = false;
+        } else if (state.fcIndex >= ids.length) {
+          state.fcIndex = Math.max(0, ids.length - 1);
+          state.fcFlipped = false;
+        }
+      }
+
+      function initLearn(onlyIds = null) {
+        const set = getActiveSet();
+        if (!set || set.cards.length === 0) return;
+        let ids = onlyIds ? [...onlyIds] : set.cards.map(c => c.id);
+        ids = shuffle(ids);
+        state.learnQueue = ids;
+        state.learnTotalInitial = ids.length;
+        state.learnCorrectCount = 0;
+        state.learnWrongIds = [];
+        state.learnCompleted = false;
+        state.learnAnswered = false;
+        state.learnSelectedOption = null;
+        state.learnWrittenInput = '';
+        loadNextLearnQuestion();
+      }
+
+      function loadNextLearnQuestion() {
+        const set = getActiveSet();
+        if (!set) return;
+        if (state.learnQueue.length === 0) {
+          state.learnCompleted = true;
+          state.learnCurrentId = null;
+          celebrate();
+          return;
+        }
+        const cardId = state.learnQueue[0];
+        state.learnCurrentId = cardId;
+        state.learnAnswered = false;
+        state.learnSelectedOption = null;
+        state.learnWrittenInput = '';
+
+        // Build MCQ options
+        const card = set.cards.find(c => c.id === cardId);
+        const others = shuffle(set.cards.filter(c => c.id !== cardId));
+        const distractors = others.slice(0, 3).map(c => c.def);
+        state.learnOptions = shuffle([card.def, ...distractors]);
+      }
+
+      function initMatch() {
+        stopMatchTimer();
+        const set = getActiveSet();
+        if (!set || set.cards.length < 2) return;
+        const maxPairs = Math.min(6, set.cards.length);
+        const chosen = shuffle(set.cards).slice(0, maxPairs);
+        const tiles = [];
+        chosen.forEach(card => {
+          tiles.push({ tileId: uid('t'), cardId: card.id, side: 'term', text: card.term, matched: false });
+          tiles.push({ tileId: uid('t'), cardId: card.id, side: 'def', text: card.def, matched: false });
+        });
+        state.matchTiles = shuffle(tiles);
+        state.matchSelectedTileId = null;
+        state.matchMatchedPairs = 0;
+        state.matchTotalPairs = maxPairs;
+        state.matchElapsed = 0;
+        state.matchFinished = false;
+        state.matchLocked = false;
+        state.matchStartTime = performance.now();
+        state.matchTimerId = setInterval(() => {
+          if (state.matchFinished || state.view !== 'set' || state.mode !== 'match') {
+            stopMatchTimer();
+            return;
+          }
+          state.matchElapsed = (performance.now() - state.matchStartTime) / 1000;
+          const timerEl = document.getElementById('match-timer');
+          if (timerEl) timerEl.textContent = state.matchElapsed.toFixed(1) + 's';
+        }, 100);
+      }
+
+      function initTest() {
+        const set = getActiveSet();
+        if (!set || set.cards.length === 0) return;
+        const count = Math.min(Math.max(1, state.testConfigCount), set.cards.length);
+        const chosen = shuffle(set.cards).slice(0, count);
+        const enabledTypes = Object.entries(state.testConfigTypes).filter(([_, v]) => v).map(([k]) => k);
+        if (enabledTypes.length === 0) enabledTypes.push('mcq');
+
+        state.testSubmitted = false;
+        state.testQuestions = chosen.map((card, idx) => {
+          const type = enabledTypes[idx % enabledTypes.length];
+          const q = {
+            id: uid('q'),
+            cardId: card.id,
+            type,
+            term: card.term,
+            def: card.def,
+            userAnswer: '',
+            correct: false,
+          };
+          if (type === 'mcq') {
+            const distractors = shuffle(set.cards.filter(c => c.id !== card.id)).slice(0, 3).map(c => c.def);
+            q.options = shuffle([card.def, ...distractors]);
+          } else if (type === 'tf') {
+            const isTrue = Math.random() > 0.5 || set.cards.length < 2;
+            if (isTrue) {
+              q.shownDef = card.def;
+              q.expected = 'true';
+            } else {
+              const other = shuffle(set.cards.filter(c => c.id !== card.id))[0];
+              q.shownDef = other.def;
+              q.expected = 'false';
+            }
+          }
+          return q;
+        });
+      }
+
+      function openSet(setId, mode = 'flashcards') {
+        stopMatchTimer();
+        state.activeSetId = setId;
+        state.view = 'set';
+        state.mode = mode;
+        state.fcStarredOnly = false;
+        if (mode === 'flashcards') initFlashcards(true);
+        else if (mode === 'learn') initLearn();
+        else if (mode === 'match') initMatch();
+        else if (mode === 'test') initTest();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      function openEditor(set = null) {
+        stopMatchTimer();
+        if (set) {
+          state.editorIsNew = false;
+          state.editorSet = JSON.parse(JSON.stringify(set));
+        } else {
+          state.editorIsNew = true;
+          state.editorSet = {
+            id: uid('set'),
+            title: '',
+            description: '',
+            category: 'Tiếng Anh',
+            lang: 'en-US',
+            bestMatchTime: null,
+            createdAt: Date.now(),
+            cards: [
+              { id: uid('c'), term: '', def: '', example: '', status: 'new', starred: false },
+              { id: uid('c'), term: '', def: '', example: '', status: 'new', starred: false },
+              { id: uid('c'), term: '', def: '', example: '', status: 'new', starred: false },
+            ]
+          };
+        }
+        state.view = 'edit';
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      // ---------- RENDERING ----------
+      function render() {
+        const root = document.getElementById('app-root');
+        const searchWrap = document.getElementById('header-search-wrap');
+        if (searchWrap) {
+          searchWrap.style.visibility = state.view === 'home' ? 'visible' : 'hidden';
+        }
+
+        if (state.view === 'home') {
+          root.innerHTML = renderHome();
+          bindHomeEvents();
+        } else if (state.view === 'set') {
+          root.innerHTML = renderSetView();
+          bindSetEvents();
+        } else if (state.view === 'edit') {
+          root.innerHTML = renderEditor();
+          bindEditorEvents();
+        }
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // ---- HOME VIEW ----
+      function renderHome() {
+        const categories = ['Tất cả', ...new Set(state.sets.map(s => s.category).filter(Boolean))];
+        const q = normalizeAnswer(state.searchQuery);
+        const filtered = state.sets.filter(s => {
+          const matchCat = state.categoryFilter === 'Tất cả' || s.category === state.categoryFilter;
+          const matchQ = !q ||
+            normalizeAnswer(s.title).includes(q) ||
+            normalizeAnswer(s.description).includes(q) ||
+            normalizeAnswer(s.category).includes(q) ||
+            s.cards.some(c => normalizeAnswer(c.term).includes(q) || normalizeAnswer(c.def).includes(q));
+          return matchCat && matchQ;
+        });
+
+        const totalCards = state.sets.reduce((sum, s) => sum + s.cards.length, 0);
+        const totalKnown = state.sets.reduce((sum, s) => sum + s.cards.filter(c => c.status === 'known').length, 0);
+
+        return `
+          <div class="animate-fade-in">
+            <!-- Hero Banner -->
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+              <div>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                  Thư viện của bạn
+                </h1>
+                <p class="text-slate-500 dark:text-slate-400 text-sm sm:text-base mt-1">
+                  ${state.sets.length} bộ thẻ · ${totalCards} thuật ngữ · Đã thuộc <span class="font-semibold text-emerald-600 dark:text-emerald-400">${totalKnown}/${totalCards}</span>
+                </p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 flex-wrap">
+                <button id="btn-backup-json"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 hover:border-brand-500 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold shadow-sm transition-colors">
+                  <i data-lucide="download" class="w-4 h-4 text-brand-500"></i>
+                  Sao lưu (.json)
+                </button>
+                <button id="btn-restore-json"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 hover:border-brand-500 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold shadow-sm transition-colors">
+                  <i data-lucide="upload" class="w-4 h-4 text-emerald-600 dark:text-emerald-400"></i>
+                  Khôi phục (.json)
+                </button>
+              </div>
+              <div class="md:hidden relative w-full">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                <input id="mobile-search-input" type="text" value="${escapeHtml(state.searchQuery)}" placeholder="Tìm bộ thẻ..."
+                  class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-brand-500" />
+              </div>
+            </div>
+
+            <!-- Category Filters -->
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-6">
+              ${categories.map(cat => {
+                const active = cat === state.categoryFilter;
+                return `<button data-cat="${escapeHtml(cat)}"
+                  class="cat-chip px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-all ${active
+                    ? 'bg-brand-500 text-white shadow-sm shadow-brand-500/25'
+                    : 'bg-white dark:bg-[#1A1942] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-brand-500/60'}">
+                  ${escapeHtml(cat)}
+                </button>`;
+              }).join('')}
+            </div>
+
+            <!-- Sets Grid -->
+            ${filtered.length === 0 ? `
+              <div class="bg-white dark:bg-[#1A1942] rounded-2xl p-10 text-center border border-dashed border-slate-300 dark:border-slate-700">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-brand-50 dark:bg-brand-500/15 text-brand-500 flex items-center justify-center mb-3">
+                  <i data-lucide="inbox" class="w-7 h-7"></i>
+                </div>
+                <h3 class="text-lg font-bold mb-1">Không tìm thấy bộ thẻ nào</h3>
+                <p class="text-sm text-slate-500 dark:text-slate-400 mb-5">Thử đổi từ khóa tìm kiếm hoặc tạo ngay bộ thẻ mới cho riêng bạn.</p>
+                <button id="empty-create-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm">
+                  <i data-lucide="plus" class="w-4 h-4"></i> Tạo bộ thẻ đầu tiên
+                </button>
+              </div>
+            ` : `
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                ${filtered.map(set => {
+                  const p = getSetProgress(set);
+                  return `
+                    <div data-open-set="${set.id}"
+                      class="set-card group cursor-pointer bg-white dark:bg-[#1A1942] rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 hover:border-brand-500/70 dark:hover:border-brand-500/70 shadow-sm hover:shadow-md transition-all flex flex-col justify-between h-full">
+                      <div>
+                        <div class="flex items-start justify-between gap-2 mb-3">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-200">
+                              ${escapeHtml(set.category || 'Khác')}
+                            </span>
+                            <span class="text-xs font-medium text-slate-500 dark:text-slate-400">
+                              ${p.total} thuật ngữ
+                            </span>
+                          </div>
+                          <div class="flex items-center gap-1 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button data-edit-set="${set.id}" title="Chỉnh sửa" class="p-1.5 rounded-lg text-slate-400 hover:text-brand-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                              <i data-lucide="pencil" class="w-4 h-4"></i>
+                            </button>
+                            <button data-del-set="${set.id}" title="Xóa" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                              <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                          </div>
+                        </div>
+                        <h2 class="text-lg font-bold text-slate-900 dark:text-white group-hover:text-brand-500 transition-colors mb-1.5 line-clamp-2">
+                          ${escapeHtml(set.title)}
+                        </h2>
+                        <p class="text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mb-5">
+                          ${escapeHtml(set.description || 'Bộ thẻ học tập tùy chỉnh.')}
+                        </p>
+                      </div>
+                      <div>
+                        <div class="flex items-center justify-between text-xs mb-1.5">
+                          <span class="text-slate-500 dark:text-slate-400 font-medium">Tiến độ thuộc</span>
+                          <span class="font-bold ${p.pct === 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-200'}">${p.pct}%</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                          <div class="h-full rounded-full transition-all duration-300 ${p.pct === 100 ? 'bg-emerald-500' : 'bg-brand-500'}" style="width: ${p.pct}%"></div>
+                        </div>
+                        <div class="flex items-center justify-between mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                          <span class="inline-flex items-center gap-1">
+                            <i data-lucide="star" class="w-3.5 h-3.5 ${p.starred ? 'text-amber-400 fill-amber-400' : ''}"></i>
+                            ${p.starred} gắn sao
+                          </span>
+                          ${set.bestMatchTime ? `<span class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium"><i data-lucide="trophy" class="w-3.5 h-3.5"></i> ${set.bestMatchTime.toFixed(1)}s</span>` : `<span class="inline-flex items-center gap-1 font-medium text-brand-500">Học ngay <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></span>`}
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+
+                <!-- Quick Create Card -->
+                <button id="grid-create-btn" class="rounded-2xl p-6 border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-brand-500 dark:hover:border-brand-500 text-slate-500 dark:text-slate-400 hover:text-brand-500 transition-all flex flex-col items-center justify-center gap-2 min-h-[190px] bg-white/40 dark:bg-[#1A1942]/40">
+                  <div class="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+                    <i data-lucide="plus" class="w-5 h-5"></i>
+                  </div>
+                  <span class="font-semibold text-sm">Tạo bộ thẻ mới</span>
+                </button>
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function bindHomeEvents() {
+        const mobSearch = document.getElementById('mobile-search-input');
+        if (mobSearch) {
+          mobSearch.addEventListener('input', e => {
+            state.searchQuery = e.target.value;
+            const desk = document.getElementById('global-search-input');
+            if (desk) desk.value = e.target.value;
+            render();
+            const restored = document.getElementById('mobile-search-input');
+            if (restored) { restored.focus(); restored.setSelectionRange(restored.value.length, restored.value.length); }
+          });
+        }
+
+        document.querySelectorAll('.cat-chip').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.categoryFilter = btn.getAttribute('data-cat');
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-open-set]').forEach(card => {
+          card.addEventListener('click', (e) => {
+            if (e.target.closest('[data-edit-set]') || e.target.closest('[data-del-set]')) return;
+            openSet(card.getAttribute('data-open-set'), 'flashcards');
+          });
+        });
+
+        document.querySelectorAll('[data-edit-set]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const set = state.sets.find(s => s.id === btn.getAttribute('data-edit-set'));
+            if (set) openEditor(set);
+          });
+        });
+
+        document.querySelectorAll('[data-del-set]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const id = btn.getAttribute('data-del-set');
+            const set = state.sets.find(s => s.id === id);
+            if (!set) return;
+            openConfirm('Xóa bộ thẻ?', `Bạn có chắc muốn xóa bộ thẻ "${set.title}"? Thao tác này không thể hoàn tác.`, () => {
+              state.sets = state.sets.filter(s => s.id !== id);
+              saveData();
+              showToast('Đã xóa bộ thẻ', 'info');
+              render();
+            });
+          });
+        });
+
+        const gridCreate = document.getElementById('grid-create-btn');
+        if (gridCreate) gridCreate.addEventListener('click', () => openEditor(null));
+        const emptyCreate = document.getElementById('empty-create-btn');
+        if (emptyCreate) emptyCreate.addEventListener('click', () => openEditor(null));
+
+        document.getElementById('btn-backup-json')?.addEventListener('click', exportAllDataJson);
+        document.getElementById('btn-restore-json')?.addEventListener('click', () => {
+          const inp = document.getElementById('restore-file-input');
+          if (inp) { inp.value = ''; inp.click(); }
+        });
+      }
+
+      // ---- SET VIEW (FLASHCARDS / LEARN / MATCH / TEST) ----
+      function renderSetView() {
+        const set = getActiveSet();
+        if (!set) {
+          state.view = 'home';
+          return renderHome();
+        }
+        const p = getSetProgress(set);
+        const modes = [
+          { id: 'flashcards', label: 'Thẻ ghi nhớ', icon: 'layers' },
+          { id: 'learn', label: 'Học', icon: 'graduation-cap' },
+          { id: 'match', label: 'Ghép thẻ', icon: 'layout-grid' },
+          { id: 'test', label: 'Kiểm tra', icon: 'clipboard-check' },
+        ];
+
+        let modeHtml = '';
+        if (state.mode === 'flashcards') modeHtml = renderFlashcardsMode(set);
+        else if (state.mode === 'learn') modeHtml = renderLearnMode(set);
+        else if (state.mode === 'match') modeHtml = renderMatchMode(set);
+        else if (state.mode === 'test') modeHtml = renderTestMode(set);
+
+        return `
+          <div class="animate-fade-in">
+            <!-- Back & Title Row -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <button id="btn-back-home" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-brand-500 mb-1.5">
+                  <i data-lucide="arrow-left" class="w-4 h-4"></i> Thư viện
+                </button>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                  <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    ${escapeHtml(set.title)}
+                  </h1>
+                  <span class="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-200">
+                    ${escapeHtml(set.category || 'Khác')}
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btn-sound-toggle" title="${state.soundEnabled ? 'Tắt âm thanh' : 'Bật âm thanh'}"
+                  class="p-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-500">
+                  <i data-lucide="${state.soundEnabled ? 'volume-2' : 'volume-x'}" class="w-4 h-4"></i>
+                </button>
+                <button id="btn-export-set" title="Xuất dữ liệu"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-sm font-medium hover:border-brand-500">
+                  <i data-lucide="download" class="w-4 h-4"></i> <span class="hidden sm:inline">Xuất</span>
+                </button>
+                <button id="btn-edit-active-set"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-sm font-medium hover:border-brand-500">
+                  <i data-lucide="pencil" class="w-4 h-4"></i> <span class="hidden sm:inline">Sửa</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Mode Selector Tabs -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-6">
+              ${modes.map(m => {
+                const active = state.mode === m.id;
+                return `
+                  <button data-mode="${m.id}"
+                    class="mode-tab flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all border ${active
+                      ? 'bg-brand-500 text-white border-brand-500 shadow-md shadow-brand-500/20'
+                      : 'bg-white dark:bg-[#1A1942] text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-brand-500/60 hover:-translate-y-0.5'}">
+                    <i data-lucide="${m.icon}" class="w-4 h-4"></i>
+                    ${m.label}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Active Mode Content -->
+            <div class="mb-10">
+              ${modeHtml}
+            </div>
+
+            <!-- Term List Below -->
+            <div class="mt-10 pt-8 border-t border-slate-200 dark:border-slate-800">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <h2 class="text-lg font-bold text-slate-900 dark:text-white">
+                  Danh sách thuật ngữ (${p.total})
+                </h2>
+                <div class="flex items-center gap-3 text-xs font-semibold">
+                  <span class="text-emerald-600 dark:text-emerald-400">Đã thuộc: ${p.known}</span>
+                  <span class="text-amber-600 dark:text-amber-400">Đang học: ${p.learning}</span>
+                  <span class="text-slate-500 dark:text-slate-400">Chưa học: ${p.total - p.known - p.learning}</span>
+                  <button id="btn-reset-progress" class="ml-2 text-brand-500 hover:underline">Đặt lại</button>
+                </div>
+              </div>
+              <div class="space-y-2.5">
+                ${set.cards.map(c => {
+                  const statusBadge = c.status === 'known'
+                    ? '<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">Đã thuộc</span>'
+                    : c.status === 'learning'
+                      ? '<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">Cần ôn</span>'
+                      : '';
+                  return `
+                    <div class="bg-white dark:bg-[#1A1942] rounded-xl p-4 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
+                      <div class="sm:w-1/3 font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>${escapeHtml(c.term)}</span>
+                        ${statusBadge}
+                      </div>
+                      <div class="hidden sm:block w-px h-6 bg-slate-200 dark:bg-slate-700"></div>
+                      <div class="sm:flex-1 text-sm text-slate-600 dark:text-slate-300">
+                        <div>${escapeHtml(c.def)}</div>
+                        ${c.example ? `<div class="text-xs italic text-slate-400 mt-1">VD: ${escapeHtml(c.example)}</div>` : ''}
+                      </div>
+                      <div class="flex items-center gap-1 self-end sm:self-center shrink-0">
+                        <button data-speak="${escapeHtml(c.term)}" title="Nghe phát âm"
+                          class="p-2 rounded-lg text-slate-400 hover:text-brand-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                          <i data-lucide="volume-2" class="w-4 h-4"></i>
+                        </button>
+                        <button data-toggle-star="${c.id}" title="Gắn sao"
+                          class="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 ${c.starred ? 'text-amber-400' : 'text-slate-400 hover:text-amber-400'}">
+                          <i data-lucide="star" class="w-4 h-4 ${c.starred ? 'fill-amber-400' : ''}"></i>
+                        </button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // ---- MODE 1: FLASHCARDS ----
+      function renderFlashcardsMode(set) {
+        if (state.fcDeckIds.length === 0) {
+          return `
+            <div class="bg-white dark:bg-[#1A1942] rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-800">
+              <p class="text-slate-600 dark:text-slate-300 font-medium mb-4">
+                ${state.fcStarredOnly ? 'Chưa có thẻ nào được gắn sao trong bộ này.' : 'Bộ thẻ này chưa có thẻ nào.'}
+              </p>
+              ${state.fcStarredOnly ? `<button id="fc-show-all-btn" class="px-4 py-2 rounded-xl bg-brand-500 text-white text-sm font-semibold">Hiển thị tất cả thẻ</button>` : ''}
+            </div>
+          `;
+        }
+        const cardId = state.fcDeckIds[state.fcIndex];
+        const card = set.cards.find(c => c.id === cardId);
+        if (!card) return '';
+        const frontText = state.fcSwap ? card.def : card.term;
+        const backText = state.fcSwap ? card.term : card.def;
+        const frontLabel = state.fcSwap ? 'Định nghĩa' : 'Thuật ngữ';
+        const backLabel = state.fcSwap ? 'Thuật ngữ' : 'Định nghĩa';
+        const pct = ((state.fcIndex + 1) / state.fcDeckIds.length) * 100;
+
+        return `
+          <div class="max-w-3xl mx-auto">
+            <!-- Top progress bar -->
+            <div class="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
+              <span>Thẻ ${state.fcIndex + 1} / ${state.fcDeckIds.length}</span>
+              <span class="flex items-center gap-3">
+                ${card.status === 'known' ? '<span class="text-emerald-600 dark:text-emerald-400">● Đã thuộc</span>' : card.status === 'learning' ? '<span class="text-amber-600 dark:text-amber-400">● Cần ôn lại</span>' : '<span>● Mới</span>'}
+              </span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden mb-5">
+              <div class="h-full bg-brand-500 transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+
+            <!-- 3D Flip Card -->
+            <div class="perspective h-[320px] sm:h-[380px] mb-5 cursor-pointer select-none" id="flashcard-stage">
+              <div class="card-inner ${state.fcFlipped ? 'is-flipped' : ''}" id="flashcard-inner">
+                <!-- Front -->
+                <div class="card-face bg-white dark:bg-[#1A1942] rounded-3xl shadow-lg shadow-slate-200/60 dark:shadow-none border border-slate-200/80 dark:border-slate-700 p-6 sm:p-10 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">${frontLabel}</span>
+                    <div class="flex items-center gap-1">
+                      <button data-fc-speak="${escapeHtml(frontText)}" title="Đọc (R)"
+                        class="p-2 rounded-full text-slate-400 hover:text-brand-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                        <i data-lucide="volume-2" class="w-5 h-5"></i>
+                      </button>
+                      <button data-fc-star="${card.id}" title="Gắn sao (S)"
+                        class="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${card.starred ? 'text-amber-400' : 'text-slate-400 hover:text-amber-400'}">
+                        <i data-lucide="star" class="w-5 h-5 ${card.starred ? 'fill-amber-400' : ''}"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="text-center my-auto px-2">
+                    <div class="text-2xl sm:text-4xl font-bold text-slate-900 dark:text-white leading-snug break-words">
+                      ${escapeHtml(frontText)}
+                    </div>
+                  </div>
+                  <div class="text-center text-xs text-slate-400 font-medium">
+                    Nhấn vào thẻ hoặc phím Space để lật
+                  </div>
+                </div>
+
+                <!-- Back -->
+                <div class="card-face card-back bg-white dark:bg-[#1A1942] rounded-3xl shadow-lg shadow-slate-200/60 dark:shadow-none border-2 border-brand-500/30 p-6 sm:p-10 flex flex-col justify-between">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-brand-500">${backLabel}</span>
+                    <div class="flex items-center gap-1">
+                      <button data-fc-speak="${escapeHtml(backText)}" title="Đọc (R)"
+                        class="p-2 rounded-full text-slate-400 hover:text-brand-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                        <i data-lucide="volume-2" class="w-5 h-5"></i>
+                      </button>
+                      <button data-fc-star="${card.id}" title="Gắn sao (S)"
+                        class="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${card.starred ? 'text-amber-400' : 'text-slate-400 hover:text-amber-400'}">
+                        <i data-lucide="star" class="w-5 h-5 ${card.starred ? 'fill-amber-400' : ''}"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="text-center my-auto px-2">
+                    <div class="text-xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-snug break-words">
+                      ${escapeHtml(backText)}
+                    </div>
+                    ${card.example ? `
+                      <div class="mt-4 inline-block px-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 text-sm text-slate-600 dark:text-slate-300 italic">
+                        "${escapeHtml(card.example)}"
+                      </div>
+                    ` : ''}
+                  </div>
+                  <div class="text-center text-xs text-slate-400 font-medium">
+                    Đánh giá mức độ ghi nhớ của bạn bên dưới
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <!-- Left toggles -->
+              <div class="flex items-center gap-1.5">
+                <button id="fc-shuffle-btn" title="Trộn thẻ"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${state.fcShuffle ? 'bg-brand-500 text-white border-brand-500' : 'bg-white dark:bg-[#1A1942] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-500'}">
+                  <i data-lucide="shuffle" class="w-3.5 h-3.5"></i> Trộn
+                </button>
+                <button id="fc-swap-btn" title="Đảo mặt thẻ"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${state.fcSwap ? 'bg-brand-500 text-white border-brand-500' : 'bg-white dark:bg-[#1A1942] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-500'}">
+                  <i data-lucide="repeat" class="w-3.5 h-3.5"></i> Đảo mặt
+                </button>
+                <button id="fc-star-filter-btn" title="Chỉ học thẻ có sao"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${state.fcStarredOnly ? 'bg-amber-500 text-white border-amber-500' : 'bg-white dark:bg-[#1A1942] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'}">
+                  <i data-lucide="star" class="w-3.5 h-3.5 ${state.fcStarredOnly ? 'fill-white' : ''}"></i> Có sao
+                </button>
+              </div>
+
+              <!-- Center Nav -->
+              <div class="flex items-center gap-2">
+                <button id="fc-prev-btn" class="p-2.5 rounded-full bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 hover:border-brand-500 disabled:opacity-40" ${state.fcIndex === 0 ? 'disabled' : ''}>
+                  <i data-lucide="chevron-left" class="w-5 h-5"></i>
+                </button>
+                <button id="fc-mark-learning" title="Cần học lại (Phím 1)"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100 text-xs sm:text-sm font-bold transition-colors">
+                  <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Cần ôn
+                </button>
+                <button id="fc-mark-known" title="Đã thuộc (Phím 2)"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs sm:text-sm font-bold transition-colors">
+                  <i data-lucide="check" class="w-4 h-4"></i> Đã thuộc
+                </button>
+                <button id="fc-next-btn" class="p-2.5 rounded-full bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 hover:border-brand-500 disabled:opacity-40" ${state.fcIndex === state.fcDeckIds.length - 1 ? 'disabled' : ''}>
+                  <i data-lucide="chevron-right" class="w-5 h-5"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Keyboard Hints -->
+            <div class="hidden sm:flex items-center justify-center gap-4 mt-5 text-[11px] text-slate-400">
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">Space</kbd> Lật thẻ</span>
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">← →</kbd> Chuyển thẻ</span>
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">1</kbd> Cần ôn</span>
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">2</kbd> Đã thuộc</span>
+              <span><kbd class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">S</kbd> Gắn sao</span>
+            </div>
+          </div>
+        `;
+      }
+
+      // ---- MODE 2: LEARN ----
+      function renderLearnMode(set) {
+        if (state.learnCompleted) {
+          const wrongCount = state.learnWrongIds.length;
+          return `
+            <div class="max-w-xl mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-8 text-center shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="w-16 h-16 mx-auto rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
+                <i data-lucide="party-popper" class="w-8 h-8"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold mb-2">Xuất sắc! Bạn đã hoàn thành vòng học</h2>
+              <p class="text-slate-500 dark:text-slate-400 text-sm mb-6">
+                Bạn đã trả lời đúng <strong class="text-emerald-600 dark:text-emerald-400">${state.learnCorrectCount}</strong> / ${state.learnTotalInitial} thẻ ở lần thử đầu tiên.
+              </p>
+              <div class="flex flex-wrap items-center justify-center gap-3">
+                ${wrongCount > 0 ? `
+                  <button id="learn-retry-wrong" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-sm">
+                    Ôn lại ${wrongCount} thẻ sai
+                  </button>
+                ` : ''}
+                <button id="learn-restart-all" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm">
+                  Học lại từ đầu
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        const card = set.cards.find(c => c.id === state.learnCurrentId);
+        if (!card) return '';
+        const done = state.learnTotalInitial - state.learnQueue.length;
+        const pct = Math.round((done / Math.max(1, state.learnTotalInitial)) * 100);
+        const isCorrectWritten = state.learnAnswered && state.learnStyle === 'written' &&
+          normalizeAnswer(state.learnWrittenInput) === normalizeAnswer(card.term);
+
+        return `
+          <div class="max-w-2xl mx-auto">
+            <!-- Header bar -->
+            <div class="flex items-center justify-between gap-3 mb-2">
+              <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Còn lại ${state.learnQueue.length} thẻ · Đã xong ${done}/${state.learnTotalInitial}
+              </span>
+              <div class="flex items-center bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-semibold">
+                <button data-learn-style="mcq" class="px-2.5 py-1 rounded-md transition-colors ${state.learnStyle === 'mcq' ? 'bg-white dark:bg-slate-900 text-brand-500 shadow-sm' : 'text-slate-500'}">Trắc nghiệm</button>
+                <button data-learn-style="written" class="px-2.5 py-1 rounded-md transition-colors ${state.learnStyle === 'written' ? 'bg-white dark:bg-slate-900 text-brand-500 shadow-sm' : 'text-slate-500'}">Tự gõ</button>
+              </div>
+            </div>
+            <div class="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden mb-5">
+              <div class="h-full bg-emerald-500 transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+
+            <!-- Question Card -->
+            <div class="bg-white dark:bg-[#1A1942] rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="flex items-center justify-between mb-4">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  ${state.learnStyle === 'mcq' ? 'Chọn định nghĩa đúng' : 'Gõ thuật ngữ tương ứng'}
+                </span>
+                ${state.learnStyle === 'mcq' ? `
+                  <button data-speak="${escapeHtml(card.term)}" class="p-1.5 rounded-full text-slate-400 hover:text-brand-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                    <i data-lucide="volume-2" class="w-4 h-4"></i>
+                  </button>
+                ` : ''}
+              </div>
+
+              <div class="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-7 leading-snug">
+                ${escapeHtml(state.learnStyle === 'mcq' ? card.term : card.def)}
+              </div>
+
+              ${state.learnStyle === 'mcq' ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  ${state.learnOptions.map((opt, idx) => {
+                    let cls = 'border-slate-200 dark:border-slate-700 hover:border-brand-500 bg-slate-50/50 dark:bg-slate-900/40';
+                    if (state.learnAnswered) {
+                      if (opt === card.def) {
+                        cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-200';
+                      } else if (opt === state.learnSelectedOption) {
+                        cls = 'border-rose-500 bg-rose-50 dark:bg-rose-900/30 text-rose-800 dark:text-rose-200';
+                      } else {
+                        cls = 'border-slate-200 dark:border-slate-800 opacity-50';
+                      }
+                    }
+                    return `
+                      <button data-learn-opt="${escapeHtml(opt)}" ${state.learnAnswered ? 'disabled' : ''}
+                        class="text-left p-4 rounded-2xl border-2 text-sm font-medium transition-all flex items-start gap-2.5 ${cls}">
+                        <span class="w-6 h-6 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-xs font-bold shrink-0">${idx + 1}</span>
+                        <span class="leading-snug">${escapeHtml(opt)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <form id="learn-written-form" class="space-y-3">
+                  <input id="learn-written-input" type="text" autocomplete="off"
+                    value="${escapeHtml(state.learnWrittenInput)}"
+                    ${state.learnAnswered ? 'disabled' : ''}
+                    placeholder="Nhập câu trả lời của bạn..."
+                    class="w-full px-4 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border-2 ${state.learnAnswered ? (isCorrectWritten ? 'border-emerald-500' : 'border-rose-500') : 'border-slate-200 dark:border-slate-700 focus:border-brand-500'} outline-none text-base font-medium"
+                  />
+                  ${!state.learnAnswered ? `
+                    <div class="flex items-center justify-between gap-2">
+                      <button type="button" id="learn-hint-btn" class="text-xs font-semibold text-brand-500 hover:underline">
+                        Gợi ý chữ cái đầu
+                      </button>
+                      <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm">
+                        Kiểm tra
+                      </button>
+                    </div>
+                  ` : `
+                    <div class="p-4 rounded-2xl ${isCorrectWritten ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300'} text-sm font-medium">
+                      ${isCorrectWritten
+                        ? 'Chính xác! Làm tốt lắm!'
+                        : `Chưa đúng rồi. Đáp án đúng là: <strong>${escapeHtml(card.term)}</strong>`}
+                    </div>
+                  `}
+                </form>
+              `}
+
+              ${state.learnAnswered ? `
+                <div class="mt-6 flex items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div class="text-xs text-slate-500 dark:text-slate-400 italic">
+                    ${card.example ? `VD: "${escapeHtml(card.example)}"` : ''}
+                  </div>
+                  <button id="learn-next-btn" class="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm shrink-0">
+                    Tiếp theo <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      // ---- MODE 3: MATCH GAME ----
+      function renderMatchMode(set) {
+        if (set.cards.length < 2) {
+          return `<div class="bg-white dark:bg-[#1A1942] rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-800">Cần ít nhất 2 thẻ để chơi Ghép thẻ.</div>`;
+        }
+
+        if (state.matchFinished) {
+          const isNewBest = set.bestMatchTime === state.matchElapsed;
+          return `
+            <div class="max-w-lg mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-8 text-center shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="w-16 h-16 mx-auto rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-500 flex items-center justify-center mb-4">
+                <i data-lucide="trophy" class="w-8 h-8"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold mb-1">Hoàn thành trong ${state.matchElapsed.toFixed(1)}s!</h2>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                ${isNewBest ? '🎉 Kỷ lục mới của bộ thẻ này!' : `Kỷ lục tốt nhất: ${set.bestMatchTime.toFixed(1)}s`}
+              </p>
+              <button id="match-play-again" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Chơi lại để phá kỷ lục
+              </button>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="max-w-4xl mx-auto">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-3">
+                <div class="px-4 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 font-mono text-lg font-extrabold text-brand-500">
+                  <span id="match-timer">${state.matchElapsed.toFixed(1)}s</span>
+                </div>
+                <span class="text-sm font-medium text-slate-500 dark:text-slate-400">
+                  Đã ghép: ${state.matchMatchedPairs}/${state.matchTotalPairs}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                ${set.bestMatchTime ? `<span class="hidden sm:inline text-xs font-semibold text-emerald-600 dark:text-emerald-400">Kỷ lục: ${set.bestMatchTime.toFixed(1)}s</span>` : ''}
+                <button id="match-restart-btn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-brand-500">
+                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Chơi lại
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              ${state.matchTiles.map(tile => {
+                const selected = state.matchSelectedTileId === tile.tileId;
+                return `
+                  <button data-tile-id="${tile.tileId}"
+                    class="match-tile min-h-[108px] p-3.5 rounded-2xl border-2 text-sm font-semibold leading-snug flex items-center justify-center text-center transition-all break-words
+                    ${tile.matched ? 'opacity-0 pointer-events-none scale-90' : ''}
+                    ${selected
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/20 text-brand-700 dark:text-brand-200 shadow-md scale-[1.02]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1A1942] hover:border-brand-500/60 shadow-sm'}">
+                    ${escapeHtml(tile.text)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      // ---- MODE 4: TEST ----
+      function renderTestMode(set) {
+        const score = state.testQuestions.filter(q => q.correct).length;
+        const total = state.testQuestions.length;
+        const pct = total ? Math.round((score / total) * 100) : 0;
+
+        return `
+          <div class="max-w-3xl mx-auto">
+            <!-- Config Bar -->
+            <div class="bg-white dark:bg-[#1A1942] rounded-2xl p-4 border border-slate-200 dark:border-slate-800 mb-6 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <span>Số câu:</span>
+                  <select id="test-count-select" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none">
+                    ${[5, 8, 10, 15, 20].filter(n => n <= set.cards.length || n === set.cards.length).map(n => `
+                      <option value="${n}" ${Math.min(state.testConfigCount, set.cards.length) === n ? 'selected' : ''}>${n}</option>
+                    `).join('')}
+                    ${![5, 8, 10, 15, 20].includes(set.cards.length) ? `<option value="${set.cards.length}" ${state.testConfigCount === set.cards.length ? 'selected' : ''}>Tất cả (${set.cards.length})</option>` : ''}
+                  </select>
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" id="test-type-mcq" ${state.testConfigTypes.mcq ? 'checked' : ''} class="accent-brand-500" /> Trắc nghiệm
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" id="test-type-tf" ${state.testConfigTypes.tf ? 'checked' : ''} class="accent-brand-500" /> Đúng/Sai
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" id="test-type-written" ${state.testConfigTypes.written ? 'checked' : ''} class="accent-brand-500" /> Tự luận
+                </label>
+              </div>
+              <button id="test-regenerate-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-200 text-xs font-bold hover:bg-brand-100">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Tạo đề mới
+              </button>
+            </div>
+
+            ${state.testSubmitted ? `
+              <div class="bg-white dark:bg-[#1A1942] rounded-3xl p-6 mb-6 border-2 ${pct >= 80 ? 'border-emerald-500' : pct >= 50 ? 'border-amber-500' : 'border-rose-500'} flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div>
+                  <h3 class="text-2xl font-extrabold">Điểm của bạn: ${score} / ${total} (${pct}%)</h3>
+                  <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                    ${pct >= 80 ? 'Tuyệt vời! Bạn đã nắm rất chắc bộ thẻ này.' : pct >= 50 ? 'Khá tốt! Hãy xem lại những câu sai bên dưới nhé.' : 'Cần cố gắng thêm! Thử ôn lại ở chế độ Thẻ ghi nhớ.'}
+                  </p>
+                </div>
+                <button id="test-retry-btn" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm shrink-0">
+                  Làm bài mới
+                </button>
+              </div>
+            ` : ''}
+
+            <!-- Questions -->
+            <div class="space-y-4">
+              ${state.testQuestions.map((q, idx) => {
+                const borderClass = !state.testSubmitted
+                  ? 'border-slate-200 dark:border-slate-800'
+                  : q.correct
+                    ? 'border-emerald-400 dark:border-emerald-700'
+                    : 'border-rose-400 dark:border-rose-700';
+
+                return `
+                  <div class="bg-white dark:bg-[#1A1942] rounded-2xl p-5 sm:p-6 border ${borderClass} shadow-sm">
+                    <div class="flex items-center justify-between text-xs font-bold text-slate-400 uppercase mb-2">
+                      <span>Câu ${idx + 1} · ${q.type === 'mcq' ? 'Trắc nghiệm' : q.type === 'tf' ? 'Đúng / Sai' : 'Tự luận'}</span>
+                      ${state.testSubmitted ? (q.correct
+                        ? '<span class="text-emerald-600 dark:text-emerald-400">✓ Đúng</span>'
+                        : '<span class="text-rose-600 dark:text-rose-400">✗ Sai</span>') : ''}
+                    </div>
+
+                    ${q.type === 'mcq' ? `
+                      <div class="text-lg font-bold mb-4">${escapeHtml(q.term)}</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        ${q.options.map(opt => {
+                          let style = q.userAnswer === opt
+                            ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/20'
+                            : 'border-slate-200 dark:border-slate-700 hover:border-brand-500/60';
+                          if (state.testSubmitted) {
+                            if (opt === q.def) style = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30';
+                            else if (q.userAnswer === opt) style = 'border-rose-500 bg-rose-50 dark:bg-rose-900/30';
+                            else style = 'border-slate-200 dark:border-slate-800 opacity-50';
+                          }
+                          return `<button data-tq="${q.id}" data-tval="${escapeHtml(opt)}" ${state.testSubmitted ? 'disabled' : ''}
+                            class="test-opt-btn text-left p-3.5 rounded-xl border-2 text-sm font-medium transition-all ${style}">
+                            ${escapeHtml(opt)}
+                          </button>`;
+                        }).join('')}
+                      </div>
+                    ` : q.type === 'tf' ? `
+                      <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 mb-4">
+                        <span class="font-bold text-lg">${escapeHtml(q.term)}</span>
+                        <span class="text-slate-400 text-sm">↔</span>
+                        <span class="text-slate-700 dark:text-slate-200 text-base">${escapeHtml(q.shownDef)}</span>
+                      </div>
+                      <div class="flex items-center gap-3">
+                        ${[['true', 'Đúng'], ['false', 'Sai']].map(([val, label]) => {
+                          let style = q.userAnswer === val
+                            ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/20 text-brand-700 dark:text-brand-200'
+                            : 'border-slate-200 dark:border-slate-700 hover:border-brand-500/60';
+                          if (state.testSubmitted) {
+                            if (val === q.expected) style = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300';
+                            else if (q.userAnswer === val) style = 'border-rose-500 bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300';
+                          }
+                          return `<button data-tq="${q.id}" data-tval="${val}" ${state.testSubmitted ? 'disabled' : ''}
+                            class="test-opt-btn px-6 py-2.5 rounded-xl border-2 text-sm font-bold transition-all ${style}">${label}</button>`;
+                        }).join('')}
+                      </div>
+                      ${state.testSubmitted && !q.correct ? `<div class="mt-3 text-xs text-slate-500 dark:text-slate-400">Định nghĩa đúng: <strong>${escapeHtml(q.def)}</strong></div>` : ''}
+                    ` : `
+                      <div class="text-base text-slate-600 dark:text-slate-300 mb-3">${escapeHtml(q.def)}</div>
+                      <input type="text" data-tinput="${q.id}" value="${escapeHtml(q.userAnswer)}" ${state.testSubmitted ? 'disabled' : ''}
+                        placeholder="Nhập thuật ngữ..."
+                        class="test-input w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none text-sm font-medium" />
+                      ${state.testSubmitted && !q.correct ? `<div class="mt-2 text-xs text-rose-600 dark:text-rose-400">Đáp án đúng: <strong>${escapeHtml(q.term)}</strong></div>` : ''}
+                    `}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            ${!state.testSubmitted ? `
+              <div class="mt-6 flex justify-center">
+                <button id="test-submit-btn" class="px-8 py-3.5 rounded-2xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-base shadow-lg shadow-brand-500/25 transition-all active:scale-95">
+                  Nộp bài & Chấm điểm
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      function bindSetEvents() {
+        const set = getActiveSet();
+        if (!set) return;
+
+        document.getElementById('btn-back-home')?.addEventListener('click', () => {
+          stopMatchTimer();
+          state.view = 'home';
+          render();
+        });
+
+        document.getElementById('btn-sound-toggle')?.addEventListener('click', () => {
+          state.soundEnabled = !state.soundEnabled;
+          showToast(state.soundEnabled ? 'Đã bật âm thanh' : 'Đã tắt âm thanh');
+          render();
+        });
+
+        document.getElementById('btn-edit-active-set')?.addEventListener('click', () => openEditor(set));
+
+        document.getElementById('btn-export-set')?.addEventListener('click', () => {
+          const text = set.cards.map(c => `${c.term}\t${c.def}`).join('\n');
+          document.getElementById('export-textarea').value = text;
+          const modal = document.getElementById('export-modal');
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        });
+
+        document.getElementById('btn-reset-progress')?.addEventListener('click', () => {
+          openConfirm('Đặt lại tiến độ?', 'Tất cả thẻ trong bộ này sẽ được đưa về trạng thái "Mới".', () => {
+            set.cards.forEach(c => { c.status = 'new'; });
+            saveData();
+            showToast('Đã đặt lại tiến độ học', 'info');
+            render();
+          });
+        });
+
+        document.querySelectorAll('.mode-tab').forEach(tab => {
+          tab.addEventListener('click', () => {
+            const m = tab.getAttribute('data-mode');
+            if (m === state.mode) return;
+            stopMatchTimer();
+            state.mode = m;
+            if (m === 'flashcards') initFlashcards(true);
+            else if (m === 'learn') initLearn();
+            else if (m === 'match') initMatch();
+            else if (m === 'test') initTest();
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-speak]').forEach(btn => {
+          btn.addEventListener('click', () => speakText(btn.getAttribute('data-speak'), set.lang));
+        });
+
+        document.querySelectorAll('[data-toggle-star]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.getAttribute('data-toggle-star');
+            const card = set.cards.find(c => c.id === cid);
+            if (!card) return;
+            card.starred = !card.starred;
+            saveData();
+            render();
+          });
+        });
+
+        // Mode-specific bindings
+        if (state.mode === 'flashcards') bindFlashcardEvents(set);
+        else if (state.mode === 'learn') bindLearnEvents(set);
+        else if (state.mode === 'match') bindMatchEvents(set);
+        else if (state.mode === 'test') bindTestEvents(set);
+      }
+
+      function bindFlashcardEvents(set) {
+        document.getElementById('fc-show-all-btn')?.addEventListener('click', () => {
+          state.fcStarredOnly = false;
+          initFlashcards(true);
+          render();
+        });
+
+        document.getElementById('flashcard-stage')?.addEventListener('click', (e) => {
+          if (e.target.closest('[data-fc-speak]') || e.target.closest('[data-fc-star]')) return;
+          state.fcFlipped = !state.fcFlipped;
+          const inner = document.getElementById('flashcard-inner');
+          if (inner) inner.classList.toggle('is-flipped', state.fcFlipped);
+        });
+
+        document.querySelectorAll('[data-fc-speak]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            speakText(btn.getAttribute('data-fc-speak'), set.lang);
+          });
+        });
+
+        document.querySelectorAll('[data-fc-star]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const card = set.cards.find(c => c.id === btn.getAttribute('data-fc-star'));
+            if (!card) return;
+            card.starred = !card.starred;
+            saveData();
+            render();
+          });
+        });
+
+        document.getElementById('fc-prev-btn')?.addEventListener('click', () => {
+          if (state.fcIndex > 0) {
+            state.fcIndex--;
+            state.fcFlipped = false;
+            render();
+          }
+        });
+
+        document.getElementById('fc-next-btn')?.addEventListener('click', () => {
+          if (state.fcIndex < state.fcDeckIds.length - 1) {
+            state.fcIndex++;
+            state.fcFlipped = false;
+            render();
+          }
+        });
+
+        document.getElementById('fc-mark-learning')?.addEventListener('click', () => markCurrentCard('learning'));
+        document.getElementById('fc-mark-known')?.addEventListener('click', () => markCurrentCard('known'));
+
+        document.getElementById('fc-shuffle-btn')?.addEventListener('click', () => {
+          state.fcShuffle = !state.fcShuffle;
+          initFlashcards(true);
+          render();
+        });
+
+        document.getElementById('fc-swap-btn')?.addEventListener('click', () => {
+          state.fcSwap = !state.fcSwap;
+          state.fcFlipped = false;
+          render();
+        });
+
+        document.getElementById('fc-star-filter-btn')?.addEventListener('click', () => {
+          state.fcStarredOnly = !state.fcStarredOnly;
+          initFlashcards(true);
+          render();
+        });
+      }
+
+      function markCurrentCard(status) {
+        const set = getActiveSet();
+        if (!set || state.fcDeckIds.length === 0) return;
+        const card = set.cards.find(c => c.id === state.fcDeckIds[state.fcIndex]);
+        if (!card) return;
+        card.status = status;
+        saveData();
+        playSound(status === 'known' ? 'correct' : 'wrong');
+        if (state.fcIndex < state.fcDeckIds.length - 1) {
+          state.fcIndex++;
+          state.fcFlipped = false;
+        } else {
+          const allKnown = set.cards.every(c => c.status === 'known');
+          if (allKnown) {
+            celebrate();
+            showToast('Chúc mừng! Bạn đã thuộc toàn bộ bộ thẻ!', 'success');
+          } else {
+            showToast(status === 'known' ? 'Đã đánh dấu Đã thuộc' : 'Đã đánh dấu Cần ôn', 'info');
+          }
+        }
+        render();
+      }
+
+      function bindLearnEvents(set) {
+        document.querySelectorAll('[data-learn-style]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.learnStyle = btn.getAttribute('data-learn-style');
+            state.learnAnswered = false;
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-learn-opt]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.learnAnswered) return;
+            const chosen = btn.getAttribute('data-learn-opt');
+            const card = set.cards.find(c => c.id === state.learnCurrentId);
+            if (!card) return;
+            state.learnSelectedOption = chosen;
+            state.learnAnswered = true;
+            const isCorrect = chosen === card.def;
+            handleLearnGrade(card, isCorrect);
+            render();
+          });
+        });
+
+        const writtenInput = document.getElementById('learn-written-input');
+        if (writtenInput) {
+          writtenInput.addEventListener('input', e => {
+            state.learnWrittenInput = e.target.value;
+          });
+          if (!state.learnAnswered) writtenInput.focus();
+        }
+
+        document.getElementById('learn-hint-btn')?.addEventListener('click', () => {
+          const card = set.cards.find(c => c.id === state.learnCurrentId);
+          if (!card) return;
+          const hint = card.term.slice(0, Math.max(1, Math.ceil(card.term.length / 3))) + '...';
+          showToast(`Gợi ý: ${hint}`, 'info');
+        });
+
+        document.getElementById('learn-written-form')?.addEventListener('submit', e => {
+          e.preventDefault();
+          if (state.learnAnswered) return;
+          const card = set.cards.find(c => c.id === state.learnCurrentId);
+          if (!card) return;
+          state.learnAnswered = true;
+          const isCorrect = normalizeAnswer(state.learnWrittenInput) === normalizeAnswer(card.term);
+          handleLearnGrade(card, isCorrect);
+          render();
+        });
+
+        document.getElementById('learn-next-btn')?.addEventListener('click', () => {
+          loadNextLearnQuestion();
+          render();
+        });
+
+        document.getElementById('learn-retry-wrong')?.addEventListener('click', () => {
+          initLearn(state.learnWrongIds);
+          render();
+        });
+
+        document.getElementById('learn-restart-all')?.addEventListener('click', () => {
+          initLearn();
+          render();
+        });
+      }
+
+      function handleLearnGrade(card, isCorrect) {
+        const current = state.learnQueue.shift();
+        if (isCorrect) {
+          playSound('correct');
+          card.status = 'known';
+          if (!state.learnWrongIds.includes(card.id)) state.learnCorrectCount++;
+        } else {
+          playSound('wrong');
+          card.status = 'learning';
+          if (!state.learnWrongIds.includes(card.id)) state.learnWrongIds.push(card.id);
+          // Re-queue near the end
+          state.learnQueue.push(current);
+        }
+        saveData();
+      }
+
+      function bindMatchEvents(set) {
+        document.getElementById('match-restart-btn')?.addEventListener('click', () => {
+          initMatch();
+          render();
+        });
+        document.getElementById('match-play-again')?.addEventListener('click', () => {
+          initMatch();
+          render();
+        });
+
+        document.querySelectorAll('.match-tile').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.matchLocked) return;
+            const tileId = btn.getAttribute('data-tile-id');
+            const tile = state.matchTiles.find(t => t.tileId === tileId);
+            if (!tile || tile.matched) return;
+
+            if (!state.matchSelectedTileId) {
+              state.matchSelectedTileId = tileId;
+              render();
+              return;
+            }
+
+            if (state.matchSelectedTileId === tileId) {
+              state.matchSelectedTileId = null;
+              render();
+              return;
+            }
+
+            const first = state.matchTiles.find(t => t.tileId === state.matchSelectedTileId);
+            if (first && first.cardId === tile.cardId && first.side !== tile.side) {
+              // Match!
+              playSound('correct');
+              first.matched = true;
+              tile.matched = true;
+              state.matchSelectedTileId = null;
+              state.matchMatchedPairs++;
+              if (state.matchMatchedPairs >= state.matchTotalPairs) {
+                stopMatchTimer();
+                state.matchElapsed = (performance.now() - state.matchStartTime) / 1000;
+                state.matchFinished = true;
+                if (!set.bestMatchTime || state.matchElapsed < set.bestMatchTime) {
+                  set.bestMatchTime = state.matchElapsed;
+                  saveData();
+                }
+                celebrate();
+              }
+              render();
+            } else {
+              // Wrong pair
+              playSound('wrong');
+              state.matchLocked = true;
+              const el1 = document.querySelector(`[data-tile-id="${first.tileId}"]`);
+              const el2 = document.querySelector(`[data-tile-id="${tileId}"]`);
+              [el1, el2].forEach(el => {
+                if (el) {
+                  el.classList.add('border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'animate-shake');
+                }
+              });
+              setTimeout(() => {
+                state.matchSelectedTileId = null;
+                state.matchLocked = false;
+                render();
+              }, 420);
+            }
+          });
+        });
+      }
+
+      function bindTestEvents(set) {
+        document.getElementById('test-count-select')?.addEventListener('change', e => {
+          state.testConfigCount = parseInt(e.target.value, 10) || 10;
+          initTest();
+          render();
+        });
+
+        ['mcq', 'tf', 'written'].forEach(t => {
+          document.getElementById(`test-type-${t}`)?.addEventListener('change', e => {
+            state.testConfigTypes[t] = e.target.checked;
+            if (!Object.values(state.testConfigTypes).some(Boolean)) {
+              state.testConfigTypes[t] = true;
+              e.target.checked = true;
+              showToast('Phải chọn ít nhất một dạng câu hỏi.', 'warning');
+              return;
+            }
+            initTest();
+            render();
+          });
+        });
+
+        document.getElementById('test-regenerate-btn')?.addEventListener('click', () => {
+          initTest();
+          render();
+        });
+        document.getElementById('test-retry-btn')?.addEventListener('click', () => {
+          initTest();
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+
+        document.querySelectorAll('.test-opt-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.testSubmitted) return;
+            const qid = btn.getAttribute('data-tq');
+            const val = btn.getAttribute('data-tval');
+            const q = state.testQuestions.find(x => x.id === qid);
+            if (q) {
+              q.userAnswer = val;
+              render();
+            }
+          });
+        });
+
+        document.querySelectorAll('.test-input').forEach(inp => {
+          inp.addEventListener('input', e => {
+            const qid = inp.getAttribute('data-tinput');
+            const q = state.testQuestions.find(x => x.id === qid);
+            if (q) q.userAnswer = e.target.value;
+          });
+        });
+
+        document.getElementById('test-submit-btn')?.addEventListener('click', () => {
+          state.testQuestions.forEach(q => {
+            if (q.type === 'mcq') q.correct = q.userAnswer === q.def;
+            else if (q.type === 'tf') q.correct = q.userAnswer === q.expected;
+            else q.correct = normalizeAnswer(q.userAnswer) === normalizeAnswer(q.term);
+          });
+          state.testSubmitted = true;
+          const score = state.testQuestions.filter(q => q.correct).length;
+          if (score / state.testQuestions.length >= 0.8) celebrate();
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+
+      // ---- EDITOR VIEW ----
+      function renderEditor() {
+        const s = state.editorSet;
+        if (!s) return '';
+        return `
+          <div class="max-w-4xl mx-auto animate-fade-in">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <div>
+                <button id="ed-cancel-top" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-brand-500 mb-1">
+                  <i data-lucide="arrow-left" class="w-4 h-4"></i> Quay lại
+                </button>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                  ${state.editorIsNew ? 'Tạo bộ thẻ mới' : 'Chỉnh sửa bộ thẻ'}
+                </h1>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="ed-open-import" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-sm font-semibold hover:border-brand-500">
+                  <i data-lucide="upload" class="w-4 h-4 text-brand-500"></i> Nhập nhanh
+                </button>
+                <button id="ed-save-btn" class="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-md shadow-brand-500/20">
+                  <i data-lucide="check" class="w-4 h-4"></i> Lưu bộ thẻ
+                </button>
+              </div>
+            </div>
+
+            <!-- Metadata -->
+            <div class="bg-white dark:bg-[#1A1942] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-4 mb-6">
+              <div>
+                <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Tiêu đề bộ thẻ</label>
+                <input id="ed-title" type="text" value="${escapeHtml(s.title)}" placeholder="Ví dụ: Từ vựng IELTS chủ đề Môi trường"
+                  class="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none font-semibold" />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Mô tả (không bắt buộc)</label>
+                  <input id="ed-desc" type="text" value="${escapeHtml(s.description)}" placeholder="Ghi chú ngắn gọn về nội dung..."
+                    class="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Danh mục</label>
+                  <select id="ed-cat" class="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none text-sm">
+                    ${['Tiếng Anh', 'Lập trình', 'Kinh doanh', 'Khoa học', 'Lịch sử', 'Khác'].map(cat => `
+                      <option value="${cat}" ${s.category === cat ? 'selected' : ''}>${cat}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Cards List -->
+            <div class="space-y-3 mb-5" id="ed-cards-list">
+              ${s.cards.map((c, i) => `
+                <div class="bg-white dark:bg-[#1A1942] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800">
+                  <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+                    <span class="text-xs font-bold text-slate-400">THẺ ${i + 1}</span>
+                    <button data-ed-del-card="${c.id}" class="p-1 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" title="Xóa thẻ">
+                      <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Thuật ngữ</label>
+                      <input type="text" data-ed-field="term" data-cid="${c.id}" value="${escapeHtml(c.term)}" placeholder="Nhập thuật ngữ..."
+                        class="ed-card-input w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none text-sm font-medium" />
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Định nghĩa</label>
+                      <input type="text" data-ed-field="def" data-cid="${c.id}" value="${escapeHtml(c.def)}" placeholder="Nhập định nghĩa..."
+                        class="ed-card-input w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:border-brand-500 outline-none text-sm" />
+                    </div>
+                  </div>
+                  <div class="mt-3">
+                    <input type="text" data-ed-field="example" data-cid="${c.id}" value="${escapeHtml(c.example || '')}" placeholder="Ví dụ / gợi ý (tùy chọn)"
+                      class="ed-card-input w-full px-3.5 py-2 rounded-xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 focus:border-brand-500 outline-none text-xs italic" />
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <button id="ed-add-card" class="w-full py-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-brand-500 text-slate-500 hover:text-brand-500 font-bold text-sm flex items-center justify-center gap-2 transition-colors bg-white/50 dark:bg-[#1A1942]/50">
+              <i data-lucide="plus-circle" class="w-5 h-5"></i> Thêm thẻ mới
+            </button>
+          </div>
+        `;
+      }
+
+      function bindEditorEvents() {
+        const s = state.editorSet;
+        if (!s) return;
+
+        document.getElementById('ed-cancel-top')?.addEventListener('click', () => {
+          state.view = state.editorIsNew ? 'home' : 'set';
+          render();
+        });
+
+        document.getElementById('ed-title')?.addEventListener('input', e => { s.title = e.target.value; });
+        document.getElementById('ed-desc')?.addEventListener('input', e => { s.description = e.target.value; });
+        document.getElementById('ed-cat')?.addEventListener('change', e => { s.category = e.target.value; });
+
+        document.querySelectorAll('.ed-card-input').forEach(inp => {
+          inp.addEventListener('input', e => {
+            const cid = inp.getAttribute('data-cid');
+            const field = inp.getAttribute('data-ed-field');
+            const card = s.cards.find(c => c.id === cid);
+            if (card) card[field] = e.target.value;
+          });
+        });
+
+        document.querySelectorAll('[data-ed-del-card]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (s.cards.length <= 1) {
+              showToast('Bộ thẻ cần ít nhất 1 thẻ.', 'warning');
+              return;
+            }
+            const cid = btn.getAttribute('data-ed-del-card');
+            s.cards = s.cards.filter(c => c.id !== cid);
+            render();
+          });
+        });
+
+        document.getElementById('ed-add-card')?.addEventListener('click', () => {
+          s.cards.push({ id: uid('c'), term: '', def: '', example: '', status: 'new', starred: false });
+          render();
+        });
+
+        document.getElementById('ed-open-import')?.addEventListener('click', () => {
+          const modal = document.getElementById('import-modal');
+          document.getElementById('import-textarea').value = '';
+          updateImportPreview();
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        });
+
+        document.getElementById('ed-save-btn')?.addEventListener('click', () => {
+          const title = (s.title || '').trim();
+          if (!title) {
+            showToast('Vui lòng nhập tiêu đề bộ thẻ.', 'warning');
+            document.getElementById('ed-title')?.focus();
+            return;
+          }
+          const validCards = s.cards
+            .map(c => ({ ...c, term: c.term.trim(), def: c.def.trim(), example: (c.example || '').trim() }))
+            .filter(c => c.term && c.def);
+
+          if (validCards.length === 0) {
+            showToast('Hãy điền ít nhất 1 thẻ đầy đủ thuật ngữ và định nghĩa.', 'warning');
+            return;
+          }
+          s.title = title;
+          s.cards = validCards;
+
+          if (state.editorIsNew) {
+            state.sets.unshift(s);
+          } else {
+            const idx = state.sets.findIndex(x => x.id === s.id);
+            if (idx !== -1) state.sets[idx] = s;
+          }
+          saveData();
+          showToast(state.editorIsNew ? 'Đã tạo bộ thẻ mới!' : 'Đã lưu thay đổi!', 'success');
+          openSet(s.id, 'flashcards');
+        });
+      }
+
+      // ---------- BULK IMPORT PARSER ----------
+      function parseBulkImport(raw, sepMode) {
+        const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const result = [];
+        for (const line of lines) {
+          let parts = [];
+          if (sepMode === 'tab') parts = line.split('\t');
+          else if (sepMode === 'dash') parts = line.split(/\s*-\s*/);
+          else if (sepMode === 'comma') parts = line.split(',');
+          else {
+            if (line.includes('\t')) parts = line.split('\t');
+            else if (line.includes(' - ')) parts = line.split(' - ');
+            else if (line.includes(':')) parts = line.split(':');
+            else if (line.includes(',')) parts = line.split(',');
+            else if (line.includes('-')) parts = line.split('-');
+          }
+          if (parts.length >= 2) {
+            const term = parts[0].trim();
+            const def = parts.slice(1).join(' - ').trim();
+            if (term && def) result.push({ term, def });
+          }
+        }
+        return result;
+      }
+
+      function updateImportPreview() {
+        const raw = document.getElementById('import-textarea')?.value || '';
+        const parsed = parseBulkImport(raw, state.importSep);
+        const el = document.getElementById('import-preview-count');
+        if (el) {
+          el.textContent = parsed.length
+            ? `Sẵn sàng nhập ${parsed.length} thẻ hợp lệ.`
+            : 'Chưa phát hiện thẻ hợp lệ nào.';
+        }
+      }
+
+      // ---------- GLOBAL EVENTS ----------
+      function initGlobalEvents() {
+        document.getElementById('nav-home-btn')?.addEventListener('click', () => {
+          stopMatchTimer();
+          state.view = 'home';
+          render();
+        });
+
+        document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
+        document.getElementById('btn-create-set-nav')?.addEventListener('click', () => openEditor(null));
+
+        document.getElementById('global-search-input')?.addEventListener('input', e => {
+          state.searchQuery = e.target.value;
+          if (state.view === 'home') render();
+        });
+
+        // Confirm modal
+        document.getElementById('confirm-modal-cancel')?.addEventListener('click', closeConfirm);
+        document.getElementById('confirm-modal-ok')?.addEventListener('click', () => {
+          const cb = confirmCallback;
+          closeConfirm();
+          if (typeof cb === 'function') cb();
+        });
+
+        // Import modal
+        const closeImport = () => {
+          const m = document.getElementById('import-modal');
+          m.classList.add('hidden');
+          m.classList.remove('flex');
+        };
+        document.getElementById('import-modal-close')?.addEventListener('click', closeImport);
+        document.getElementById('import-modal-cancel')?.addEventListener('click', closeImport);
+        document.getElementById('import-textarea')?.addEventListener('input', updateImportPreview);
+        document.querySelectorAll('.import-sep-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.importSep = btn.getAttribute('data-sep');
+            document.querySelectorAll('.import-sep-btn').forEach(b => {
+              const active = b.getAttribute('data-sep') === state.importSep;
+              b.className = `import-sep-btn px-2.5 py-1 rounded-lg font-medium ${active ? 'bg-brand-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`;
+            });
+            updateImportPreview();
+          });
+        });
+        document.getElementById('import-modal-apply')?.addEventListener('click', () => {
+          const raw = document.getElementById('import-textarea').value;
+          const parsed = parseBulkImport(raw, state.importSep);
+          if (!parsed.length) {
+            showToast('Không có dòng nào đúng định dạng.', 'warning');
+            return;
+          }
+          if (state.editorSet) {
+            // Remove blank starter rows if all empty
+            const hasContent = state.editorSet.cards.some(c => c.term.trim() || c.def.trim());
+            if (!hasContent) state.editorSet.cards = [];
+            parsed.forEach(item => {
+              state.editorSet.cards.push({ id: uid('c'), term: item.term, def: item.def, example: '', status: 'new', starred: false });
+            });
+          }
+          closeImport();
+          showToast(`Đã thêm ${parsed.length} thẻ!`, 'success');
+          render();
+        });
+
+        // Export modal
+        const closeExport = () => {
+          const m = document.getElementById('export-modal');
+          m.classList.add('hidden');
+          m.classList.remove('flex');
+        };
+        document.getElementById('export-modal-close')?.addEventListener('click', closeExport);
+        document.getElementById('export-copy-btn')?.addEventListener('click', () => {
+          const ta = document.getElementById('export-textarea');
+          if (!ta) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(ta.value).then(() => {
+              showToast('Đã sao chép vào bộ nhớ tạm!', 'success');
+            }).catch(() => fallbackCopy(ta));
+          } else {
+            fallbackCopy(ta);
+          }
+        });
+
+        // Keyboard shortcuts for Flashcards
+        document.addEventListener('keydown', (e) => {
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+          if (state.view !== 'set' || state.mode !== 'flashcards') return;
+          const set = getActiveSet();
+          if (!set || state.fcDeckIds.length === 0) return;
+
+          if (e.code === 'Space') {
+            e.preventDefault();
+            state.fcFlipped = !state.fcFlipped;
+            const inner = document.getElementById('flashcard-inner');
+            if (inner) inner.classList.toggle('is-flipped', state.fcFlipped);
+          } else if (e.key === 'ArrowRight') {
+            if (state.fcIndex < state.fcDeckIds.length - 1) {
+              state.fcIndex++;
+              state.fcFlipped = false;
+              render();
+            }
+          } else if (e.key === 'ArrowLeft') {
+            if (state.fcIndex > 0) {
+              state.fcIndex--;
+              state.fcFlipped = false;
+              render();
+            }
+          } else if (e.key === '1') {
+            markCurrentCard('learning');
+          } else if (e.key === '2') {
+            markCurrentCard('known');
+          } else if (e.key.toLowerCase() === 's') {
+            const card = set.cards.find(c => c.id === state.fcDeckIds[state.fcIndex]);
+            if (card) { card.starred = !card.starred; saveData(); render(); }
+          } else if (e.key.toLowerCase() === 'r') {
+            const card = set.cards.find(c => c.id === state.fcDeckIds[state.fcIndex]);
+            if (card) speakText(state.fcFlipped ? (state.fcSwap ? card.term : card.def) : (state.fcSwap ? card.def : card.term), set.lang);
+          }
+        });
+      }
+
+      function fallbackCopy(ta) {
+        try {
+          ta.select();
+          document.execCommand('copy');
+          showToast('Đã sao chép vào bộ nhớ tạm!', 'success');
+        } catch (e) {
+          showToast('Hãy chọn văn bản và nhấn Ctrl+C để sao chép.', 'warning');
+        }
+      }
+
+      // ---------- BACKUP / RESTORE JSON ----------
+      let pendingRestoreSets = null;
+
+      function exportAllDataJson() {
+        try {
+          const payload = {
+            app: 'QuizFlow',
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            sets: state.sets
+          };
+          const jsonStr = JSON.stringify(payload, null, 2);
+          const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const stamp = new Date().toISOString().slice(0, 10);
+          a.href = url;
+          a.download = `quizflow-backup-${stamp}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Đã tải file sao lưu JSON!', 'success');
+        } catch (e) {
+          showToast('Không thể tạo file sao lưu lúc này.', 'error');
+        }
+      }
+
+      function normalizeImportedSets(raw) {
+        const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.sets) ? raw.sets : null);
+        if (!list) return null;
+        const clean = [];
+        for (const s of list) {
+          if (!s || typeof s !== 'object' || !s.title || !Array.isArray(s.cards)) continue;
+          const cards = s.cards
+            .filter(c => c && typeof c === 'object' && String(c.term || '').trim() && String(c.def || '').trim())
+            .map(c => ({
+              id: c.id || uid('c'),
+              term: String(c.term).trim(),
+              def: String(c.def).trim(),
+              example: String(c.example || '').trim(),
+              status: ['new', 'learning', 'known'].includes(c.status) ? c.status : 'new',
+              starred: Boolean(c.starred)
+            }));
+          if (!cards.length) continue;
+          clean.push({
+            id: s.id || uid('set'),
+            title: String(s.title).trim(),
+            description: String(s.description || '').trim(),
+            category: String(s.category || 'Khác').trim(),
+            lang: s.lang || 'en-US',
+            bestMatchTime: typeof s.bestMatchTime === 'number' ? s.bestMatchTime : null,
+            createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
+            cards
+          });
+        }
+        return clean.length ? clean : null;
+      }
+
+      function closeRestoreModal() {
+        const m = document.getElementById('restore-modal');
+        if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+        pendingRestoreSets = null;
+      }
+
+      function initBackupEvents() {
+        const fileInput = document.getElementById('restore-file-input');
+        fileInput?.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || ''));
+              const sets = normalizeImportedSets(parsed);
+              if (!sets) {
+                showToast('File JSON không đúng định dạng QuizFlow.', 'error');
+                return;
+              }
+              const cardCount = sets.reduce((sum, s) => sum + s.cards.length, 0);
+              pendingRestoreSets = sets;
+              document.getElementById('restore-modal-summary').textContent =
+                `Phát hiện ${sets.length} bộ thẻ với tổng cộng ${cardCount} thuật ngữ. Bạn muốn gộp thêm hay thay thế dữ liệu hiện tại?`;
+              const m = document.getElementById('restore-modal');
+              m.classList.remove('hidden');
+              m.classList.add('flex');
+              if (window.lucide) lucide.createIcons();
+            } catch (err) {
+              showToast('Không thể đọc file JSON. Hãy kiểm tra lại tệp.', 'error');
+            }
+          };
+          reader.readAsText(file);
+        });
+
+        document.getElementById('restore-modal-close')?.addEventListener('click', closeRestoreModal);
+        document.getElementById('restore-modal-cancel')?.addEventListener('click', closeRestoreModal);
+
+        document.getElementById('restore-merge-btn')?.addEventListener('click', () => {
+          if (!pendingRestoreSets) return;
+          const existingIds = new Set(state.sets.map(s => s.id));
+          let added = 0;
+          pendingRestoreSets.forEach(s => {
+            if (existingIds.has(s.id)) {
+              const idx = state.sets.findIndex(x => x.id === s.id);
+              state.sets[idx] = s;
+            } else {
+              state.sets.unshift(s);
+              added++;
+            }
+          });
+          saveData();
+          closeRestoreModal();
+          showToast(`Đã gộp dữ liệu (${added} bộ thẻ mới)!`, 'success');
+          render();
+        });
+
+        document.getElementById('restore-replace-btn')?.addEventListener('click', () => {
+          if (!pendingRestoreSets) return;
+          state.sets = pendingRestoreSets;
+          saveData();
+          closeRestoreModal();
+          showToast('Đã khôi phục toàn bộ dữ liệu!', 'success');
+          state.view = 'home';
+          render();
+        });
+      }
+
+      // ---------- PWA INSTALL PROMPT ----------
+      let deferredInstallPrompt = null;
+      function initPwaEvents() {
+        const installBtn = document.getElementById('btn-install-pwa');
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          deferredInstallPrompt = e;
+          if (installBtn) {
+            installBtn.classList.remove('hidden');
+            installBtn.classList.add('inline-flex');
+          }
+        });
+        installBtn?.addEventListener('click', async () => {
+          if (!deferredInstallPrompt) return;
+          deferredInstallPrompt.prompt();
+          try { await deferredInstallPrompt.userChoice; } catch (e) {}
+          deferredInstallPrompt = null;
+          installBtn.classList.add('hidden');
+          installBtn.classList.remove('inline-flex');
+        });
+        window.addEventListener('appinstalled', () => {
+          deferredInstallPrompt = null;
+          if (installBtn) {
+            installBtn.classList.add('hidden');
+            installBtn.classList.remove('inline-flex');
+          }
+          showToast('Đã cài đặt QuizFlow thành công!', 'success');
+        });
+      }
+
+      // ---------- BOOT ----------
+      loadTheme();
+      loadData();
+      initGlobalEvents();
+      initBackupEvents();
+      initPwaEvents();
+      render();
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "name": "QuizFlow — Học thông minh với Flashcard",
+  "short_name": "QuizFlow",
+  "description": "Ứng dụng học flashcard tương tác kiểu Quizlet: Thẻ ghi nhớ 3D, Học, Ghép thẻ tính giờ, Kiểm tra chấm điểm và sao lưu dữ liệu.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F6F7FB",
+  "theme_color": "#4255FF",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
