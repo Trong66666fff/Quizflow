@@ -38,6 +38,9 @@
   </script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
@@ -133,6 +136,37 @@
 
       <!-- Actions -->
       <div class="flex items-center gap-2 shrink-0">
+        <!-- Firebase Auth / Sync -->
+        <div class="relative" id="auth-control-wrap">
+          <button id="btn-google-signin"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-brand-500 text-slate-700 dark:text-slate-200 text-xs font-semibold shadow-sm transition-all">
+            <i data-lucide="cloud" class="w-4 h-4 text-brand-500"></i>
+            <span class="hidden sm:inline">Đăng nhập đồng bộ</span>
+            <span class="sm:hidden">Đăng nhập</span>
+          </button>
+
+          <button id="btn-user-menu" class="hidden items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-brand-500 transition-all">
+            <img id="user-avatar-img" src="" alt="avatar" class="w-7 h-7 rounded-full object-cover bg-brand-100" />
+            <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-500" title="Đã đồng bộ"></span>
+          </button>
+
+          <div id="user-dropdown" class="hidden absolute right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 shadow-xl p-3 z-50 animate-fade-in">
+            <div class="pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
+              <div id="user-display-name" class="text-sm font-bold text-slate-900 dark:text-white truncate"></div>
+              <div id="user-email" class="text-xs text-slate-500 dark:text-slate-400 truncate"></div>
+              <div id="sync-status-text" class="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i> Đã đồng bộ đám mây
+              </div>
+            </div>
+            <button id="btn-sync-now" class="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2">
+              <i data-lucide="refresh-cw" class="w-4 h-4 text-brand-500"></i> Đồng bộ ngay
+            </button>
+            <button id="btn-sign-out" class="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/30 flex items-center gap-2 mt-1">
+              <i data-lucide="log-out" class="w-4 h-4"></i> Đăng xuất
+            </button>
+          </div>
+        </div>
+
         <button id="btn-install-pwa" title="Cài đặt ứng dụng"
           class="hidden items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 text-xs font-bold transition-colors">
           <i data-lucide="smartphone" class="w-4 h-4"></i>
@@ -423,10 +457,13 @@
         saveData();
       }
 
-      function saveData() {
+      function saveData(skipCloud = false) {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state.sets));
         } catch (e) {}
+        if (!skipCloud && typeof scheduleCloudSync === 'function') {
+          scheduleCloudSync();
+        }
       }
 
       function loadTheme() {
@@ -2449,12 +2486,237 @@
         });
       }
 
+      // ---------- FIREBASE CLOUD SYNC ----------
+      const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyC5ZvptZF-579fhGUDEzSEhyLx6lm4gwOg",
+        authDomain: "flows-601f0.firebaseapp.com",
+        projectId: "flows-601f0",
+        storageBucket: "flows-601f0.firebasestorage.app",
+        messagingSenderId: "638318211969",
+        appId: "1:638318211969:web:0e2823c9847eeedd102e80",
+        measurementId: "G-EXYXK1EHCC"
+      };
+
+      let fbAuth = null;
+      let fbDb = null;
+      let currentUser = null;
+      let cloudUnsub = null;
+      let syncTimer = null;
+      let lastLocalPushAt = 0;
+
+      function setSyncUI(status, text) {
+        const dot = document.getElementById('sync-dot');
+        const label = document.getElementById('sync-status-text');
+        if (dot) {
+          dot.className = 'w-2 h-2 rounded-full ' + (
+            status === 'syncing' ? 'bg-amber-400 animate-pulse' :
+            status === 'error' ? 'bg-rose-500' :
+            status === 'offline' ? 'bg-slate-400' :
+            'bg-emerald-500'
+          );
+          dot.title = text;
+        }
+        if (label) {
+          label.className = 'mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold ' + (
+            status === 'syncing' ? 'text-amber-600 dark:text-amber-400' :
+            status === 'error' ? 'text-rose-600 dark:text-rose-400' :
+            status === 'offline' ? 'text-slate-500 dark:text-slate-400' :
+            'text-emerald-600 dark:text-emerald-400'
+          );
+          label.textContent = text;
+        }
+      }
+
+      function updateAuthUI(user) {
+        const signInBtn = document.getElementById('btn-google-signin');
+        const userBtn = document.getElementById('btn-user-menu');
+        const dropdown = document.getElementById('user-dropdown');
+        if (!signInBtn || !userBtn) return;
+
+        if (user) {
+          signInBtn.classList.add('hidden');
+          signInBtn.classList.remove('inline-flex');
+          userBtn.classList.remove('hidden');
+          userBtn.classList.add('inline-flex');
+
+          const img = document.getElementById('user-avatar-img');
+          if (img) {
+            img.src = user.photoURL || ('data:image/svg+xml,' + encodeURIComponent(
+              `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#4255ff"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-family="Inter,sans-serif" font-size="26" font-weight="700">${(user.displayName || user.email || 'U').charAt(0).toUpperCase()}</text></svg>`
+            ));
+          }
+          const nameEl = document.getElementById('user-display-name');
+          const emailEl = document.getElementById('user-email');
+          if (nameEl) nameEl.textContent = user.displayName || 'Tài khoản Google';
+          if (emailEl) emailEl.textContent = user.email || '';
+        } else {
+          signInBtn.classList.remove('hidden');
+          signInBtn.classList.add('inline-flex');
+          userBtn.classList.add('hidden');
+          userBtn.classList.remove('inline-flex');
+          if (dropdown) dropdown.classList.add('hidden');
+        }
+      }
+
+      async function pushToCloud(forceToast = false) {
+        if (!fbDb || !currentUser) return;
+        setSyncUI('syncing', 'Đang đồng bộ...');
+        try {
+          const ts = Date.now();
+          lastLocalPushAt = ts;
+          await fbDb.collection('users').doc(currentUser.uid).set({
+            sets: state.sets,
+            updatedAt: ts
+          }, { merge: true });
+          setSyncUI('ok', 'Đã đồng bộ đám mây');
+          if (forceToast) showToast('Đã đồng bộ lên đám mây!', 'success');
+        } catch (err) {
+          console.warn('Firestore push error:', err);
+          if (err && err.code === 'permission-denied') {
+            setSyncUI('error', 'Chưa mở quyền Firestore Rules');
+            if (forceToast) showToast('Hãy kiểm tra lại Firestore Rules trên Firebase!', 'error');
+          } else {
+            setSyncUI('offline', 'Ngoại tuyến (đã lưu trên máy)');
+            if (forceToast) showToast('Không kết nối được đám mây, dữ liệu vẫn lưu trên máy.', 'warning');
+          }
+        }
+      }
+
+      function scheduleCloudSync() {
+        if (!fbDb || !currentUser) return;
+        if (syncTimer) clearTimeout(syncTimer);
+        setSyncUI('syncing', 'Đang chờ đồng bộ...');
+        syncTimer = setTimeout(() => {
+          pushToCloud(false);
+        }, 650);
+      }
+
+      function subscribeCloud(uid) {
+        if (cloudUnsub) { cloudUnsub(); cloudUnsub = null; }
+        if (!fbDb) return;
+        const docRef = fbDb.collection('users').doc(uid);
+
+        // Initial check: if cloud empty, upload local decks; otherwise pull cloud
+        docRef.get().then((snap) => {
+          if (!currentUser || currentUser.uid !== uid) return;
+          if (!snap.exists || !Array.isArray(snap.data()?.sets)) {
+            pushToCloud(false);
+          } else {
+            const cloudSets = snap.data().sets;
+            state.sets = cloudSets;
+            saveData(true);
+            render();
+            setSyncUI('ok', 'Đã đồng bộ đám mây');
+          }
+        }).catch((err) => {
+          console.warn('Initial cloud read error:', err);
+          setSyncUI('offline', 'Ngoại tuyến (đã lưu trên máy)');
+        });
+
+        // Real-time listener for updates from other devices
+        cloudUnsub = docRef.onSnapshot((snap) => {
+          if (!snap.exists || snap.metadata.hasPendingWrites) return;
+          const data = snap.data();
+          if (!data || !Array.isArray(data.sets)) return;
+          // Ignore echo of our own write
+          if (data.updatedAt && Math.abs(data.updatedAt - lastLocalPushAt) < 1200) return;
+
+          state.sets = data.sets;
+          saveData(true);
+          setSyncUI('ok', 'Đã đồng bộ đám mây');
+          // Avoid disrupting active editor typing
+          if (state.view !== 'edit' && !(state.view === 'set' && state.mode === 'match' && !state.matchFinished)) {
+            render();
+          }
+        }, (err) => {
+          console.warn('Snapshot error:', err);
+          setSyncUI('offline', 'Ngoại tuyến (đã lưu trên máy)');
+        });
+      }
+
+      function initFirebaseSync() {
+        const signInBtn = document.getElementById('btn-google-signin');
+        const userBtn = document.getElementById('btn-user-menu');
+        const dropdown = document.getElementById('user-dropdown');
+        const syncNowBtn = document.getElementById('btn-sync-now');
+        const signOutBtn = document.getElementById('btn-sign-out');
+
+        if (!window.firebase || !firebase.initializeApp) {
+          if (signInBtn) signInBtn.classList.add('hidden');
+          return;
+        }
+
+        try {
+          if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+          fbAuth = firebase.auth();
+          fbDb = firebase.firestore();
+        } catch (err) {
+          console.warn('Firebase init error:', err);
+          return;
+        }
+
+        signInBtn?.addEventListener('click', async () => {
+          const provider = new firebase.auth.GoogleAuthProvider();
+          try {
+            await fbAuth.signInWithPopup(provider);
+            showToast('Đăng nhập thành công! Đang đồng bộ...', 'success');
+          } catch (err) {
+            if (err && err.code === 'auth/popup-blocked') {
+              fbAuth.signInWithRedirect(provider);
+            } else if (err && err.code === 'auth/unauthorized-domain') {
+              showToast('Tên miền chưa được thêm vào Authorized domains trên Firebase!', 'error');
+            } else if (err && err.code === 'auth/popup-closed-by-user') {
+              // ignore
+            } else {
+              showToast('Chưa đăng nhập được: ' + (err?.message || 'lỗi không rõ'), 'error');
+            }
+          }
+        });
+
+        userBtn?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          dropdown?.classList.toggle('hidden');
+        });
+
+        document.addEventListener('click', (e) => {
+          if (!e.target.closest('#auth-control-wrap')) {
+            dropdown?.classList.add('hidden');
+          }
+        });
+
+        syncNowBtn?.addEventListener('click', () => {
+          dropdown?.classList.add('hidden');
+          pushToCloud(true);
+        });
+
+        signOutBtn?.addEventListener('click', async () => {
+          dropdown?.classList.add('hidden');
+          if (cloudUnsub) { cloudUnsub(); cloudUnsub = null; }
+          try {
+            await fbAuth.signOut();
+            showToast('Đã đăng xuất', 'info');
+          } catch (e) {}
+        });
+
+        fbAuth.onAuthStateChanged((user) => {
+          currentUser = user;
+          updateAuthUI(user);
+          if (user) {
+            setSyncUI('syncing', 'Đang kết nối đám mây...');
+            subscribeCloud(user.uid);
+          } else {
+            if (cloudUnsub) { cloudUnsub(); cloudUnsub = null; }
+          }
+        });
+      }
+
       // ---------- BOOT ----------
       loadTheme();
       loadData();
       initGlobalEvents();
       initBackupEvents();
       initPwaEvents();
+      initFirebaseSync();
       render();
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {

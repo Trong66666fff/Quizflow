@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quizflow-pwa-v1';
+const CACHE_NAME = 'quizflow-pwa-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -8,18 +8,19 @@ const CORE_ASSETS = [
   './icon.svg'
 ];
 
-// External CDN assets to opportunistically cache for offline use
 const CDN_ASSETS = [
   'https://cdn.tailwindcss.com/3.4.17',
   'https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js',
-  'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js'
+  'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await cache.addAll(CORE_ASSETS);
-      // Cache CDN assets best-effort so install never fails offline
       await Promise.allSettled(
         CDN_ASSETS.map((url) =>
           fetch(url, { mode: 'cors' })
@@ -47,7 +48,18 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
-  // Navigation requests: network-first with cache fallback
+  // Never cache Firebase Auth / Firestore API calls
+  const url = req.url;
+  if (
+    url.includes('firestore.googleapis.com') ||
+    url.includes('identitytoolkit.googleapis.com') ||
+    url.includes('securetoken.googleapis.com') ||
+    url.includes('googleapis.com/identitytoolkit') ||
+    url.includes('firebaseio.com')
+  ) {
+    return;
+  }
+
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -61,7 +73,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Other GET requests: stale-while-revalidate
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)
