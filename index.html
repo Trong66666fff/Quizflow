@@ -72,30 +72,40 @@
       transform: rotateY(180deg);
     }
 
-    /* Match Game Animations */
-    @keyframes shake {
-      0%, 100% { transform: translateX(0); }
-      20%, 60% { transform: translateX(-6px); }
-      40%, 80% { transform: translateX(6px); }
+    /* Smooth non-jittery animations */
+    @keyframes viewFade {
+      from { opacity: 0; }
+      to { opacity: 1; }
     }
-    .animate-shake {
-      animation: shake 0.35s ease-in-out;
-    }
-    @keyframes popOut {
-      0% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.06); opacity: 0.9; }
-      100% { transform: scale(0.85); opacity: 0; }
-    }
-    .animate-pop-out {
-      animation: popOut 0.32s ease forwards;
-      pointer-events: none;
-    }
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+    .animate-view-fade {
+      animation: viewFade 0.18s ease-out;
     }
     .animate-fade-in {
-      animation: fadeIn 0.25s ease-out forwards;
+      animation: viewFade 0.18s ease-out;
+    }
+    /* Memory Grid 3D tile */
+    .mem-card {
+      perspective: 900px;
+    }
+    .mem-card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform 0.35s ease;
+    }
+    .mem-card.is-open .mem-card-inner,
+    .mem-card.is-matched .mem-card-inner {
+      transform: rotateY(180deg);
+    }
+    .mem-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .mem-back {
+      transform: rotateY(180deg);
     }
 
     /* Custom Scrollbar */
@@ -178,7 +188,7 @@
           <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
         </button>
         <button id="btn-create-set-nav"
-          class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-brand-500 hover:bg-brand-600 active:scale-95 text-white text-sm font-semibold shadow-sm shadow-brand-500/25 transition-all">
+          class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold shadow-sm shadow-brand-500/25 transition-all">
           <i data-lucide="plus" class="w-4 h-4"></i>
           <span class="hidden sm:inline">Tạo bộ thẻ</span>
           <span class="sm:hidden">Tạo</span>
@@ -437,6 +447,48 @@
         editorIsNew: true,
         importSep: 'auto',
 
+        // Track view transitions so clicks inside a view never re-animate/jitter
+        lastRenderedView: null,
+
+        // Game Hub
+        activeGame: 'match', // 'match' | 'blitz' | 'scramble' | 'memory'
+
+        // Speed Blitz (Phản xạ 60s)
+        blitzTimeLeft: 60,
+        blitzTimerId: null,
+        blitzScore: 0,
+        blitzStreak: 0,
+        blitzMaxStreak: 0,
+        blitzCorrect: 0,
+        blitzWrong: 0,
+        blitzCurrentCardId: null,
+        blitzOptions: [],
+        blitzRunning: false,
+        blitzFinished: false,
+        blitzLocked: false,
+
+        // Word Scramble (Xếp chữ)
+        scrambleQueue: [],
+        scrambleCurrentId: null,
+        scrambleTokens: [], // { id, text, used }
+        scrambleSelected: [], // token ids
+        scrambleMode: 'word', // 'letter' | 'word'
+        scrambleAnswered: false,
+        scrambleIsCorrect: false,
+        scrambleCorrectCount: 0,
+        scrambleTotal: 0,
+        scrambleStreak: 0,
+        scrambleCompleted: false,
+
+        // Memory Flip Grid (Lật ô trí nhớ)
+        memTiles: [], // { tileId, cardId, side, text, matched }
+        memOpenIds: [],
+        memMoves: 0,
+        memMatchedPairs: 0,
+        memTotalPairs: 0,
+        memLocked: false,
+        memFinished: false,
+
         // Misc
         soundEnabled: true,
       };
@@ -644,6 +696,16 @@
           state.matchTimerId = null;
         }
       }
+      function stopBlitzTimer() {
+        if (state.blitzTimerId) {
+          clearInterval(state.blitzTimerId);
+          state.blitzTimerId = null;
+        }
+      }
+      function stopAllGameTimers() {
+        stopMatchTimer();
+        stopBlitzTimer();
+      }
 
       // ---------- MODE INITIALIZERS ----------
       function initFlashcards(resetIndex = true) {
@@ -720,7 +782,7 @@
         state.matchLocked = false;
         state.matchStartTime = performance.now();
         state.matchTimerId = setInterval(() => {
-          if (state.matchFinished || state.view !== 'set' || state.mode !== 'match') {
+          if (state.matchFinished || state.view !== 'set' || !(state.mode === 'match' || (state.mode === 'games' && state.activeGame === 'match'))) {
             stopMatchTimer();
             return;
           }
@@ -768,8 +830,122 @@
         });
       }
 
+      function initBlitz() {
+        stopBlitzTimer();
+        const set = getActiveSet();
+        if (!set || set.cards.length < 2) return;
+        state.blitzTimeLeft = 60;
+        state.blitzScore = 0;
+        state.blitzStreak = 0;
+        state.blitzMaxStreak = 0;
+        state.blitzCorrect = 0;
+        state.blitzWrong = 0;
+        state.blitzRunning = true;
+        state.blitzFinished = false;
+        state.blitzLocked = false;
+        loadNextBlitzQuestion(set);
+
+        state.blitzTimerId = setInterval(() => {
+          if (!state.blitzRunning || state.view !== 'set' || state.mode !== 'games' || state.activeGame !== 'blitz') {
+            stopBlitzTimer();
+            return;
+          }
+          state.blitzTimeLeft--;
+          const el = document.getElementById('blitz-timer-val');
+          if (el) {
+            el.textContent = state.blitzTimeLeft + 's';
+            if (state.blitzTimeLeft <= 10) el.classList.add('text-rose-500');
+          }
+          const bar = document.getElementById('blitz-timer-bar');
+          if (bar) bar.style.width = Math.max(0, (state.blitzTimeLeft / 60) * 100) + '%';
+          if (state.blitzTimeLeft <= 0) {
+            stopBlitzTimer();
+            state.blitzRunning = false;
+            state.blitzFinished = true;
+            if (!set.bestBlitzScore || state.blitzScore > set.bestBlitzScore) {
+              set.bestBlitzScore = state.blitzScore;
+              saveData();
+            }
+            celebrate();
+            render();
+          }
+        }, 1000);
+      }
+
+      function loadNextBlitzQuestion(set) {
+        const pool = set.cards.filter(c => c.id !== state.blitzCurrentCardId);
+        const card = shuffle(pool.length ? pool : set.cards)[0];
+        state.blitzCurrentCardId = card.id;
+        const distractors = shuffle(set.cards.filter(c => c.id !== card.id)).slice(0, 3).map(c => c.def);
+        state.blitzOptions = shuffle([card.def, ...distractors]);
+      }
+
+      function initScramble() {
+        const set = getActiveSet();
+        if (!set || set.cards.length === 0) return;
+        state.scrambleQueue = shuffle(set.cards.map(c => c.id));
+        state.scrambleTotal = state.scrambleQueue.length;
+        state.scrambleCorrectCount = 0;
+        state.scrambleStreak = 0;
+        state.scrambleCompleted = false;
+        loadNextScrambleQuestion(set);
+      }
+
+      function loadNextScrambleQuestion(set) {
+        if (state.scrambleQueue.length === 0) {
+          state.scrambleCompleted = true;
+          state.scrambleCurrentId = null;
+          celebrate();
+          return;
+        }
+        const cardId = state.scrambleQueue[0];
+        const card = set.cards.find(c => c.id === cardId);
+        state.scrambleCurrentId = cardId;
+        state.scrambleAnswered = false;
+        state.scrambleIsCorrect = false;
+        state.scrambleSelected = [];
+
+        const cleanTerm = card.term.trim();
+        const words = cleanTerm.split(/\s+/);
+        if (words.length >= 2) {
+          state.scrambleMode = 'word';
+          state.scrambleTokens = shuffle(words.map((w, i) => ({ id: 'tok-' + i, text: w, used: false })));
+        } else {
+          state.scrambleMode = 'letter';
+          const chars = Array.from(cleanTerm);
+          state.scrambleTokens = shuffle(chars.map((ch, i) => ({ id: 'tok-' + i, text: ch, used: false })));
+        }
+      }
+
+      function initMemory() {
+        const set = getActiveSet();
+        if (!set || set.cards.length < 2) return;
+        const pairs = Math.min(6, set.cards.length);
+        const chosen = shuffle(set.cards).slice(0, pairs);
+        const tiles = [];
+        chosen.forEach(c => {
+          tiles.push({ tileId: uid('mt'), cardId: c.id, side: 'term', text: c.term, matched: false });
+          tiles.push({ tileId: uid('mt'), cardId: c.id, side: 'def', text: c.def, matched: false });
+        });
+        state.memTiles = shuffle(tiles);
+        state.memOpenIds = [];
+        state.memMoves = 0;
+        state.memMatchedPairs = 0;
+        state.memTotalPairs = pairs;
+        state.memLocked = false;
+        state.memFinished = false;
+      }
+
+      function initActiveGame() {
+        stopAllGameTimers();
+        if (state.activeGame === 'match') initMatch();
+        else if (state.activeGame === 'blitz') initBlitz();
+        else if (state.activeGame === 'scramble') initScramble();
+        else if (state.activeGame === 'memory') initMemory();
+      }
+
       function openSet(setId, mode = 'flashcards') {
-        stopMatchTimer();
+        stopAllGameTimers();
         state.activeSetId = setId;
         state.view = 'set';
         state.mode = mode;
@@ -777,13 +953,14 @@
         if (mode === 'flashcards') initFlashcards(true);
         else if (mode === 'learn') initLearn();
         else if (mode === 'match') initMatch();
+        else if (mode === 'games') initActiveGame();
         else if (mode === 'test') initTest();
         render();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
       function openEditor(set = null) {
-        stopMatchTimer();
+        stopAllGameTimers();
         if (set) {
           state.editorIsNew = false;
           state.editorSet = JSON.parse(JSON.stringify(set));
@@ -817,6 +994,9 @@
           searchWrap.style.visibility = state.view === 'home' ? 'visible' : 'hidden';
         }
 
+        const viewChanged = state.lastRenderedView !== state.view;
+        state.lastRenderedView = state.view;
+
         if (state.view === 'home') {
           root.innerHTML = renderHome();
           bindHomeEvents();
@@ -826,6 +1006,9 @@
         } else if (state.view === 'edit') {
           root.innerHTML = renderEditor();
           bindEditorEvents();
+        }
+        if (viewChanged && root.firstElementChild) {
+          root.firstElementChild.classList.add('animate-view-fade');
         }
         if (window.lucide) lucide.createIcons();
       }
@@ -848,7 +1031,7 @@
         const totalKnown = state.sets.reduce((sum, s) => sum + s.cards.filter(c => c.status === 'known').length, 0);
 
         return `
-          <div class="animate-fade-in">
+          <div>
             <!-- Hero Banner -->
             <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
               <div>
@@ -1042,18 +1225,18 @@
         const modes = [
           { id: 'flashcards', label: 'Thẻ ghi nhớ', icon: 'layers' },
           { id: 'learn', label: 'Học', icon: 'graduation-cap' },
-          { id: 'match', label: 'Ghép thẻ', icon: 'layout-grid' },
           { id: 'test', label: 'Kiểm tra', icon: 'clipboard-check' },
+          { id: 'games', label: 'Trò chơi', icon: 'gamepad-2' },
         ];
 
         let modeHtml = '';
         if (state.mode === 'flashcards') modeHtml = renderFlashcardsMode(set);
         else if (state.mode === 'learn') modeHtml = renderLearnMode(set);
-        else if (state.mode === 'match') modeHtml = renderMatchMode(set);
         else if (state.mode === 'test') modeHtml = renderTestMode(set);
+        else if (state.mode === 'games' || state.mode === 'match') modeHtml = renderGamesHub(set);
 
         return `
-          <div class="animate-fade-in">
+          <div>
             <!-- Back & Title Row -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
               <div>
@@ -1093,7 +1276,7 @@
                   <button data-mode="${m.id}"
                     class="mode-tab flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all border ${active
                       ? 'bg-brand-500 text-white border-brand-500 shadow-md shadow-brand-500/20'
-                      : 'bg-white dark:bg-[#1A1942] text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-brand-500/60 hover:-translate-y-0.5'}">
+                      : 'bg-white dark:bg-[#1A1942] text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-brand-500/60 '}">
                     <i data-lucide="${m.icon}" class="w-4 h-4"></i>
                     ${m.label}
                   </button>
@@ -1430,6 +1613,261 @@
         `;
       }
 
+      // ---- MODE 4: GAMES HUB (4 TRÒ CHƠI) ----
+      function renderGamesHub(set) {
+        const games = [
+          { id: 'match', label: 'Ghép thẻ', desc: 'Tính giờ nhanh tay', icon: 'layout-grid', color: 'text-indigo-500' },
+          { id: 'blitz', label: 'Phản xạ 60s', desc: 'Combo điểm thưởng', icon: 'zap', color: 'text-amber-500' },
+          { id: 'scramble', label: 'Xếp chữ', desc: 'Ghép từ từ định nghĩa', icon: 'puzzle', color: 'text-emerald-500' },
+          { id: 'memory', label: 'Lật ô trí nhớ', desc: 'Tìm cặp úp giống nhau', icon: 'brain', color: 'text-rose-500' },
+        ];
+        let body = '';
+        if (state.activeGame === 'match') body = renderMatchMode(set);
+        else if (state.activeGame === 'blitz') body = renderBlitzMode(set);
+        else if (state.activeGame === 'scramble') body = renderScrambleMode(set);
+        else if (state.activeGame === 'memory') body = renderMemoryMode(set);
+
+        return `
+          <div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-6 max-w-4xl mx-auto">
+              ${games.map(g => {
+                const active = state.activeGame === g.id;
+                return `
+                  <button data-pick-game="${g.id}"
+                    class="game-pick-btn text-left p-3 rounded-2xl border-2 transition-colors flex items-center gap-2.5 ${active
+                      ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1A1942] hover:border-brand-500/50'}">
+                    <div class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 ${g.color}">
+                      <i data-lucide="${g.icon}" class="w-5 h-5"></i>
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">${g.label}</div>
+                      <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${g.desc}</div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            ${body}
+          </div>
+        `;
+      }
+
+      function renderBlitzMode(set) {
+        if (set.cards.length < 2) {
+          return `<div class="max-w-xl mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-800">Cần ít nhất 2 thẻ để chơi Phản xạ 60s.</div>`;
+        }
+        if (state.blitzFinished) {
+          const isBest = set.bestBlitzScore === state.blitzScore && state.blitzScore > 0;
+          return `
+            <div class="max-w-lg mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-8 text-center shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="w-16 h-16 mx-auto rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-500 flex items-center justify-center mb-4">
+                <i data-lucide="zap" class="w-8 h-8"></i>
+              </div>
+              <h2 class="text-3xl font-extrabold text-brand-500 mb-1">${state.blitzScore} điểm</h2>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mb-5">
+                ${isBest ? 'Kỷ lục mới!' : (set.bestBlitzScore ? `Kỷ lục cao nhất: ${set.bestBlitzScore} điểm` : 'Chơi thêm để phá kỷ lục nhé!')}
+              </p>
+              <div class="grid grid-cols-3 gap-2 mb-6 text-xs">
+                <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20">
+                  <div class="font-extrabold text-lg text-emerald-600 dark:text-emerald-400">${state.blitzCorrect}</div>
+                  <div class="text-slate-500">Đúng</div>
+                </div>
+                <div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20">
+                  <div class="font-extrabold text-lg text-rose-600 dark:text-rose-400">${state.blitzWrong}</div>
+                  <div class="text-slate-500">Sai</div>
+                </div>
+                <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20">
+                  <div class="font-extrabold text-lg text-amber-600 dark:text-amber-400">x${Math.min(4, 1 + Math.floor(state.blitzMaxStreak / 3))}</div>
+                  <div class="text-slate-500">Max Combo</div>
+                </div>
+              </div>
+              <button id="blitz-restart-btn" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Chơi lại 60 giây
+              </button>
+            </div>
+          `;
+        }
+        const card = set.cards.find(c => c.id === state.blitzCurrentCardId);
+        if (!card) return '';
+        const mult = Math.min(4, 1 + Math.floor(state.blitzStreak / 3));
+
+        return `
+          <div class="max-w-2xl mx-auto">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2.5">
+                <span class="px-3 py-1 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 font-mono font-extrabold text-base ${state.blitzTimeLeft <= 10 ? 'text-rose-500' : 'text-slate-900 dark:text-white'}" id="blitz-timer-val">${state.blitzTimeLeft}s</span>
+                <span class="text-sm font-extrabold text-brand-500" id="blitz-score-val">${state.blitzScore} điểm</span>
+                <span class="px-2 py-0.5 rounded-lg text-xs font-bold ${state.blitzStreak >= 3 ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}" id="blitz-combo-val">
+                  Combo x${mult}
+                </span>
+              </div>
+              <button id="blitz-restart-top" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-brand-500">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Chơi lại
+              </button>
+            </div>
+            <div class="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden mb-5">
+              <div id="blitz-timer-bar" class="h-full bg-amber-500 transition-all duration-1000 linear" style="width:${(state.blitzTimeLeft / 60) * 100}%"></div>
+            </div>
+
+            <div class="bg-white dark:bg-[#1A1942] rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm">
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Chọn nhanh định nghĩa đúng</div>
+              <div id="blitz-term" class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-6">${escapeHtml(card.term)}</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="blitz-options">
+                ${state.blitzOptions.map(opt => `
+                  <button data-blitz-opt="${escapeHtml(opt)}"
+                    class="blitz-opt-btn text-left p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 hover:border-brand-500 text-sm font-medium transition-colors leading-snug">
+                    ${escapeHtml(opt)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderScrambleMode(set) {
+        if (state.scrambleCompleted) {
+          return `
+            <div class="max-w-lg mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-8 text-center shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="w-16 h-16 mx-auto rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
+                <i data-lucide="puzzle" class="w-8 h-8"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold mb-1">Hoàn thành Xếp chữ!</h2>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                Bạn đã ghép đúng <strong>${state.scrambleCorrectCount}/${state.scrambleTotal}</strong> thuật ngữ.
+              </p>
+              <button id="scramble-restart-btn" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Chơi lại vòng mới
+              </button>
+            </div>
+          `;
+        }
+        const card = set.cards.find(c => c.id === state.scrambleCurrentId);
+        if (!card) return '';
+        const selectedTokens = state.scrambleSelected.map(id => state.scrambleTokens.find(t => t.id === id)).filter(Boolean);
+        const sep = state.scrambleMode === 'word' ? ' ' : '';
+
+        return `
+          <div class="max-w-2xl mx-auto">
+            <div class="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
+              <span>Câu ${state.scrambleTotal - state.scrambleQueue.length + 1} / ${state.scrambleTotal} · Chuỗi đúng: ${state.scrambleStreak}</span>
+              <span class="uppercase">${state.scrambleMode === 'word' ? 'Sắp xếp từ' : 'Sắp xếp chữ cái'}</span>
+            </div>
+            <div class="bg-white dark:bg-[#1A1942] rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm">
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Định nghĩa</div>
+              <div class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mb-6 leading-snug">${escapeHtml(card.def)}</div>
+
+              <!-- Answer Slots -->
+              <div class="min-h-[60px] p-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border-2 ${state.scrambleAnswered ? (state.scrambleIsCorrect ? 'border-emerald-500' : 'border-rose-500') : 'border-slate-200 dark:border-slate-700'} flex flex-wrap items-center gap-2 mb-5">
+                ${selectedTokens.length === 0 ? `<span class="text-sm text-slate-400">Chạm các mảnh bên dưới để ghép đáp án...</span>` :
+                  selectedTokens.map(t => `
+                    <button data-scr-unpick="${t.id}" ${state.scrambleAnswered ? 'disabled' : ''}
+                      class="px-3 py-1.5 rounded-xl bg-brand-500 text-white font-bold text-sm hover:bg-brand-600 transition-colors">
+                      ${escapeHtml(t.text === ' ' ? '␣' : t.text)}
+                    </button>
+                  `).join('')}
+              </div>
+
+              <!-- Available Pool -->
+              <div class="flex flex-wrap items-center gap-2 mb-6">
+                ${state.scrambleTokens.map(t => `
+                  <button data-scr-pick="${t.id}" ${t.used || state.scrambleAnswered ? 'disabled' : ''}
+                    class="px-3.5 py-2 rounded-xl border-2 font-bold text-sm transition-colors ${t.used
+                      ? 'border-dashed border-slate-200 dark:border-slate-800 text-slate-300 dark:text-slate-700 bg-transparent cursor-default'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1E1D4A] text-slate-800 dark:text-white hover:border-brand-500'}">
+                    ${escapeHtml(t.text === ' ' ? '␣' : t.text)}
+                  </button>
+                `).join('')}
+              </div>
+
+              ${state.scrambleAnswered ? `
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <div class="text-sm font-semibold ${state.scrambleIsCorrect ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+                    ${state.scrambleIsCorrect ? 'Chính xác tuyệt đối!' : `Đáp án đúng: <strong>${escapeHtml(card.term)}</strong>`}
+                  </div>
+                  <button id="scramble-next-btn" class="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm">
+                    Tiếp theo <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              ` : `
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <button id="scramble-hint-btn" class="px-3 py-2 rounded-xl text-xs font-semibold bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100">
+                      Gợi ý 1 mảnh
+                    </button>
+                    <button id="scramble-clear-btn" class="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                      Xóa hết
+                    </button>
+                  </div>
+                  <button id="scramble-check-btn" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm">
+                    Kiểm tra
+                  </button>
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderMemoryMode(set) {
+        if (set.cards.length < 2) {
+          return `<div class="max-w-xl mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-800">Cần ít nhất 2 thẻ để chơi Lật ô trí nhớ.</div>`;
+        }
+        if (state.memFinished) {
+          const isBest = set.bestMemoryMoves === state.memMoves;
+          return `
+            <div class="max-w-lg mx-auto bg-white dark:bg-[#1A1942] rounded-3xl p-8 text-center shadow-sm border border-slate-200 dark:border-slate-800">
+              <div class="w-16 h-16 mx-auto rounded-full bg-rose-100 dark:bg-rose-900/40 text-rose-500 flex items-center justify-center mb-4">
+                <i data-lucide="brain" class="w-8 h-8"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold mb-1">Hoàn thành sau ${state.memMoves} lượt lật!</h2>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                ${isBest ? 'Kỷ lục ít lượt nhất!' : `Kỷ lục ít nhất: ${set.bestMemoryMoves} lượt`}
+              </p>
+              <button id="mem-restart-btn" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Chơi ván mới
+              </button>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="max-w-4xl mx-auto">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-3 text-sm font-semibold">
+                <span class="px-3.5 py-1.5 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700">Lượt lật: <strong id="mem-moves-val" class="text-brand-500">${state.memMoves}</strong></span>
+                <span class="text-slate-500 dark:text-slate-400">Đã tìm: <strong id="mem-pairs-val">${state.memMatchedPairs}</strong>/${state.memTotalPairs}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                ${set.bestMemoryMoves ? `<span class="hidden sm:inline text-xs font-semibold text-emerald-600 dark:text-emerald-400">Kỷ lục: ${set.bestMemoryMoves} lượt</span>` : ''}
+                <button id="mem-restart-top" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-[#1A1942] border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-brand-500">
+                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Ván mới
+                </button>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              ${state.memTiles.map((t, idx) => {
+                const isOpen = state.memOpenIds.includes(t.tileId);
+                return `
+                  <button data-mem-id="${t.tileId}"
+                    class="mem-card h-[112px] cursor-pointer focus:outline-none ${isOpen ? 'is-open' : ''} ${t.matched ? 'is-matched' : ''}">
+                    <div class="mem-card-inner">
+                      <div class="mem-face rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-600 text-white flex items-center justify-center shadow-sm border border-brand-600/30">
+                        <span class="text-2xl font-extrabold opacity-80">${idx + 1}</span>
+                      </div>
+                      <div class="mem-face mem-back rounded-2xl p-3 flex items-center justify-center text-center text-xs sm:text-sm font-semibold leading-snug border-2 break-words ${t.matched ? 'bg-emerald-50 dark:bg-emerald-900/30 border-emerald-500 text-emerald-800 dark:text-emerald-200' : 'bg-white dark:bg-[#1A1942] border-brand-500 text-slate-800 dark:text-white'}">
+                        ${escapeHtml(t.text)}
+                      </div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
       // ---- MODE 3: MATCH GAME ----
       function renderMatchMode(set) {
         if (set.cards.length < 2) {
@@ -1481,7 +1919,7 @@
                     class="match-tile min-h-[108px] p-3.5 rounded-2xl border-2 text-sm font-semibold leading-snug flex items-center justify-center text-center transition-all break-words
                     ${tile.matched ? 'opacity-0 pointer-events-none scale-90' : ''}
                     ${selected
-                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/20 text-brand-700 dark:text-brand-200 shadow-md scale-[1.02]'
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/20 text-brand-700 dark:text-brand-200 shadow-md'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1A1942] hover:border-brand-500/60 shadow-sm'}">
                     ${escapeHtml(tile.text)}
                   </button>
@@ -1625,7 +2063,7 @@
         if (!set) return;
 
         document.getElementById('btn-back-home')?.addEventListener('click', () => {
-          stopMatchTimer();
+          stopAllGameTimers();
           state.view = 'home';
           render();
         });
@@ -1659,11 +2097,11 @@
           tab.addEventListener('click', () => {
             const m = tab.getAttribute('data-mode');
             if (m === state.mode) return;
-            stopMatchTimer();
+            stopAllGameTimers();
             state.mode = m;
             if (m === 'flashcards') initFlashcards(true);
             else if (m === 'learn') initLearn();
-            else if (m === 'match') initMatch();
+            else if (m === 'games') initActiveGame();
             else if (m === 'test') initTest();
             render();
           });
@@ -1687,7 +2125,7 @@
         // Mode-specific bindings
         if (state.mode === 'flashcards') bindFlashcardEvents(set);
         else if (state.mode === 'learn') bindLearnEvents(set);
-        else if (state.mode === 'match') bindMatchEvents(set);
+        else if (state.mode === 'games' || state.mode === 'match') bindGamesHubEvents(set);
         else if (state.mode === 'test') bindTestEvents(set);
       }
 
@@ -1865,6 +2303,42 @@
         saveData();
       }
 
+      function bindGamesHubEvents(set) {
+        document.querySelectorAll('[data-pick-game]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const g = btn.getAttribute('data-pick-game');
+            if (g === state.activeGame) return;
+            state.activeGame = g;
+            initActiveGame();
+            render();
+          });
+        });
+
+        if (state.activeGame === 'match') bindMatchEvents(set);
+        else if (state.activeGame === 'blitz') bindBlitzEvents(set);
+        else if (state.activeGame === 'scramble') bindScrambleEvents(set);
+        else if (state.activeGame === 'memory') bindMemoryEvents(set);
+      }
+
+      function setMatchTileVisual(el, mode) {
+        if (!el) return;
+        el.classList.remove(
+          'border-slate-200', 'dark:border-slate-700', 'bg-white', 'dark:bg-[#1A1942]', 'hover:border-brand-500/60',
+          'border-brand-500', 'bg-brand-50', 'dark:bg-brand-500/20', 'text-brand-700', 'dark:text-brand-200', 'shadow-md',
+          'border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'text-rose-700', 'dark:text-rose-200',
+          'opacity-0', 'pointer-events-none', 'scale-90'
+        );
+        if (mode === 'selected') {
+          el.classList.add('border-brand-500', 'bg-brand-50', 'dark:bg-brand-500/20', 'text-brand-700', 'dark:text-brand-200', 'shadow-md');
+        } else if (mode === 'wrong') {
+          el.classList.add('border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'text-rose-700', 'dark:text-rose-200');
+        } else if (mode === 'matched') {
+          el.classList.add('opacity-0', 'pointer-events-none', 'scale-90');
+        } else {
+          el.classList.add('border-slate-200', 'dark:border-slate-700', 'bg-white', 'dark:bg-[#1A1942]', 'hover:border-brand-500/60');
+        }
+      }
+
       function bindMatchEvents(set) {
         document.getElementById('match-restart-btn')?.addEventListener('click', () => {
           initMatch();
@@ -1884,24 +2358,28 @@
 
             if (!state.matchSelectedTileId) {
               state.matchSelectedTileId = tileId;
-              render();
+              setMatchTileVisual(btn, 'selected');
               return;
             }
 
             if (state.matchSelectedTileId === tileId) {
               state.matchSelectedTileId = null;
-              render();
+              setMatchTileVisual(btn, 'default');
               return;
             }
 
             const first = state.matchTiles.find(t => t.tileId === state.matchSelectedTileId);
+            const el1 = document.querySelector(`[data-tile-id="${first.tileId}"]`);
             if (first && first.cardId === tile.cardId && first.side !== tile.side) {
-              // Match!
               playSound('correct');
               first.matched = true;
               tile.matched = true;
               state.matchSelectedTileId = null;
               state.matchMatchedPairs++;
+              setMatchTileVisual(el1, 'matched');
+              setMatchTileVisual(btn, 'matched');
+              const counter = document.querySelector('#match-timer')?.closest('div')?.nextElementSibling;
+              if (counter) counter.textContent = `Đã ghép: ${state.matchMatchedPairs}/${state.matchTotalPairs}`;
               if (state.matchMatchedPairs >= state.matchTotalPairs) {
                 stopMatchTimer();
                 state.matchElapsed = (performance.now() - state.matchStartTime) / 1000;
@@ -1911,24 +2389,201 @@
                   saveData();
                 }
                 celebrate();
+                render();
               }
-              render();
             } else {
-              // Wrong pair
               playSound('wrong');
               state.matchLocked = true;
-              const el1 = document.querySelector(`[data-tile-id="${first.tileId}"]`);
-              const el2 = document.querySelector(`[data-tile-id="${tileId}"]`);
-              [el1, el2].forEach(el => {
-                if (el) {
-                  el.classList.add('border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'animate-shake');
-                }
-              });
+              setMatchTileVisual(el1, 'wrong');
+              setMatchTileVisual(btn, 'wrong');
               setTimeout(() => {
+                setMatchTileVisual(el1, 'default');
+                setMatchTileVisual(btn, 'default');
                 state.matchSelectedTileId = null;
                 state.matchLocked = false;
-                render();
-              }, 420);
+              }, 340);
+            }
+          });
+        });
+      }
+
+      function bindBlitzEvents(set) {
+        document.getElementById('blitz-restart-btn')?.addEventListener('click', () => { initBlitz(); render(); });
+        document.getElementById('blitz-restart-top')?.addEventListener('click', () => { initBlitz(); render(); });
+
+        document.querySelectorAll('.blitz-opt-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.blitzLocked || !state.blitzRunning) return;
+            state.blitzLocked = true;
+            const chosen = btn.getAttribute('data-blitz-opt');
+            const card = set.cards.find(c => c.id === state.blitzCurrentCardId);
+            const isCorrect = card && chosen === card.def;
+
+            if (isCorrect) {
+              playSound('correct');
+              state.blitzStreak++;
+              state.blitzCorrect++;
+              if (state.blitzStreak > state.blitzMaxStreak) state.blitzMaxStreak = state.blitzStreak;
+              const mult = Math.min(4, 1 + Math.floor(state.blitzStreak / 3));
+              state.blitzScore += 10 * mult;
+              btn.classList.add('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-900/30', 'text-emerald-700', 'dark:text-emerald-300');
+            } else {
+              playSound('wrong');
+              state.blitzStreak = 0;
+              state.blitzWrong++;
+              btn.classList.add('border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'text-rose-700', 'dark:text-rose-300');
+              document.querySelectorAll('.blitz-opt-btn').forEach(b => {
+                if (card && b.getAttribute('data-blitz-opt') === card.def) {
+                  b.classList.add('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-900/30');
+                }
+              });
+            }
+
+            setTimeout(() => {
+              if (!state.blitzRunning) return;
+              loadNextBlitzQuestion(set);
+              state.blitzLocked = false;
+              render();
+            }, isCorrect ? 180 : 480);
+          });
+        });
+      }
+
+      function bindScrambleEvents(set) {
+        document.getElementById('scramble-restart-btn')?.addEventListener('click', () => { initScramble(); render(); });
+
+        document.querySelectorAll('[data-scr-pick]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.scrambleAnswered) return;
+            const id = btn.getAttribute('data-scr-pick');
+            const tok = state.scrambleTokens.find(t => t.id === id);
+            if (!tok || tok.used) return;
+            tok.used = true;
+            state.scrambleSelected.push(id);
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-scr-unpick]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.scrambleAnswered) return;
+            const id = btn.getAttribute('data-scr-unpick');
+            const tok = state.scrambleTokens.find(t => t.id === id);
+            if (tok) tok.used = false;
+            state.scrambleSelected = state.scrambleSelected.filter(x => x !== id);
+            render();
+          });
+        });
+
+        document.getElementById('scramble-clear-btn')?.addEventListener('click', () => {
+          state.scrambleTokens.forEach(t => { t.used = false; });
+          state.scrambleSelected = [];
+          render();
+        });
+
+        document.getElementById('scramble-hint-btn')?.addEventListener('click', () => {
+          const card = set.cards.find(c => c.id === state.scrambleCurrentId);
+          if (!card) return;
+          const targetParts = state.scrambleMode === 'word'
+            ? card.term.trim().split(/\s+/)
+            : Array.from(card.term.trim());
+          // Reset wrong prefix if needed
+          const nextIdx = state.scrambleSelected.length;
+          if (nextIdx >= targetParts.length) return;
+          const neededText = targetParts[nextIdx];
+          const matchTok = state.scrambleTokens.find(t => !t.used && t.text === neededText);
+          if (matchTok) {
+            matchTok.used = true;
+            state.scrambleSelected.push(matchTok.id);
+            render();
+          } else {
+            showToast('Hãy xóa các mảnh xếp sai trước rồi thử gợi ý!', 'warning');
+          }
+        });
+
+        document.getElementById('scramble-check-btn')?.addEventListener('click', () => {
+          const card = set.cards.find(c => c.id === state.scrambleCurrentId);
+          if (!card) return;
+          const sep = state.scrambleMode === 'word' ? ' ' : '';
+          const userStr = state.scrambleSelected
+            .map(id => state.scrambleTokens.find(t => t.id === id)?.text || '')
+            .join(sep);
+          const ok = normalizeAnswer(userStr) === normalizeAnswer(card.term);
+          state.scrambleAnswered = true;
+          state.scrambleIsCorrect = ok;
+          if (ok) {
+            playSound('correct');
+            state.scrambleCorrectCount++;
+            state.scrambleStreak++;
+            card.status = 'known';
+            saveData();
+          } else {
+            playSound('wrong');
+            state.scrambleStreak = 0;
+          }
+          render();
+        });
+
+        document.getElementById('scramble-next-btn')?.addEventListener('click', () => {
+          state.scrambleQueue.shift();
+          loadNextScrambleQuestion(set);
+          render();
+        });
+      }
+
+      function bindMemoryEvents(set) {
+        document.getElementById('mem-restart-btn')?.addEventListener('click', () => { initMemory(); render(); });
+        document.getElementById('mem-restart-top')?.addEventListener('click', () => { initMemory(); render(); });
+
+        document.querySelectorAll('[data-mem-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.memLocked) return;
+            const id = btn.getAttribute('data-mem-id');
+            const tile = state.memTiles.find(t => t.tileId === id);
+            if (!tile || tile.matched || state.memOpenIds.includes(id)) return;
+
+            state.memOpenIds.push(id);
+            btn.classList.add('is-open');
+
+            if (state.memOpenIds.length === 2) {
+              state.memMoves++;
+              const movesEl = document.getElementById('mem-moves-val');
+              if (movesEl) movesEl.textContent = state.memMoves;
+
+              const [id1, id2] = state.memOpenIds;
+              const t1 = state.memTiles.find(t => t.tileId === id1);
+              const t2 = state.memTiles.find(t => t.tileId === id2);
+              const el1 = document.querySelector(`[data-mem-id="${id1}"]`);
+              const el2 = document.querySelector(`[data-mem-id="${id2}"]`);
+
+              if (t1.cardId === t2.cardId && t1.side !== t2.side) {
+                playSound('correct');
+                t1.matched = true;
+                t2.matched = true;
+                state.memMatchedPairs++;
+                el1?.classList.add('is-matched');
+                el2?.classList.add('is-matched');
+                state.memOpenIds = [];
+                const pEl = document.getElementById('mem-pairs-val');
+                if (pEl) pEl.textContent = state.memMatchedPairs;
+                if (state.memMatchedPairs >= state.memTotalPairs) {
+                  state.memFinished = true;
+                  if (!set.bestMemoryMoves || state.memMoves < set.bestMemoryMoves) {
+                    set.bestMemoryMoves = state.memMoves;
+                    saveData();
+                  }
+                  setTimeout(() => { celebrate(); render(); }, 380);
+                }
+              } else {
+                playSound('wrong');
+                state.memLocked = true;
+                setTimeout(() => {
+                  el1?.classList.remove('is-open');
+                  el2?.classList.remove('is-open');
+                  state.memOpenIds = [];
+                  state.memLocked = false;
+                }, 650);
+              }
             }
           });
         });
@@ -2005,7 +2660,7 @@
         const s = state.editorSet;
         if (!s) return '';
         return `
-          <div class="max-w-4xl mx-auto animate-fade-in">
+          <div class="max-w-4xl mx-auto">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div>
                 <button id="ed-cancel-top" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-brand-500 mb-1">
@@ -2202,7 +2857,7 @@
       // ---------- GLOBAL EVENTS ----------
       function initGlobalEvents() {
         document.getElementById('nav-home-btn')?.addEventListener('click', () => {
-          stopMatchTimer();
+          stopAllGameTimers();
           state.view = 'home';
           render();
         });
